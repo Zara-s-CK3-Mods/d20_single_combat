@@ -1,0 +1,4840 @@
+﻿##################################################
+# D20 SINGLE COMBAT
+#
+# Replaces how the base game's single combat works out each round. Two base game events are overridden here:
+#	single_combat.0001	now only sets the fight up, then opens the new move window (single_combat.7001)
+#	single_combat.0021	now starts the end of the round: rolls, damage, and working out who won
+# Everything that starts a fight, and everything that follows one, is still the base game's.
+#
+# All numbers are in common/script_values/d20_single_combat_values.txt.
+# How other mods can add to this is explained in common/on_action/d20_single_combat_on_actions.txt.
+##################################################
+
+namespace = single_combat
+
+##################################################
+# SCRIPTED TRIGGERS
+# Copied unchanged from the base game's events/single_combat_events.txt, as that file keeps them to itself.
+
+scripted_trigger fatality_default_will_die_trigger = {
+	scope:sc_attacker = {
+		OR = {
+			#scope:sc_attacker is tribal.
+			AND = {
+				is_ruler = yes
+				government_has_flag = government_is_tribal
+			}
+			#scope:sc_attacker has a tribal court_owner.
+			AND = {
+				is_ruler = no
+				exists = court_owner
+				scope:sc_attacker.court_owner = { government_has_flag = government_is_tribal}
+			}
+			#scope:sc_attacker has a tribal host.
+			AND = {
+				is_ruler = no
+				exists = host
+				scope:sc_attacker.host = { government_has_flag = government_is_tribal }
+			}
+			#scope:sc_attacker is isolated & landless, in which case we check scope:sc_defender.
+			AND = {
+				is_ruler = no
+				NOR = {
+					exists = court_owner
+					exists = host
+				}
+				scope:sc_defender = {
+					OR = {
+						#scope:sc_defender is tribal.
+						AND = {
+							is_ruler = yes
+							government_has_flag = government_is_tribal
+						}
+						#scope:sc_defender has a tribal court_owner.
+						AND = {
+							is_ruler = no
+							exists = court_owner
+							scope:sc_defender.court_owner = { government_has_flag = government_is_tribal}
+						}
+						#scope:sc_defender has a tribal host.
+						AND = {
+							is_ruler = no
+							exists = host
+							scope:sc_defender.host = { government_has_flag = government_is_tribal }
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+scripted_trigger duel_will_end_in_opponent_death_trigger = {
+	# Hard disable if fatality has been disabled.
+	NOT = { scope:fatality = flag:no }
+	OR = {
+		# The duel has default fatality enabled & validated.
+		fatality_default_will_die_trigger = yes
+		# The duel has fatality possible & your opponent is already critically wounded.
+		OR = {
+			AND = {
+				this = scope:sc_attacker
+				scope:fatality = flag:possible
+				scope:sc_defender = { has_trait = wounded_3 }
+			}
+			AND = {
+				this = scope:sc_defender
+				scope:fatality = flag:possible
+				scope:sc_attacker = { has_trait = wounded_3 }
+			}
+		}
+		# Fatality has been force-enabled.
+		scope:fatality = flag:always
+	}
+}
+
+scripted_trigger duel_will_end_in_my_death_trigger = {
+	# Hard disable if fatality has been disabled.
+	NOT = { scope:fatality = flag:no }
+	OR = {
+		# The duel has default fatality enabled & validated.
+		fatality_default_will_die_trigger = yes
+		# The duel has fatality possible & you are already critically wounded.
+		AND = {
+			scope:fatality = flag:possible
+			has_trait = wounded_3
+		}
+		# Fatality has been force-enabled.
+		scope:fatality = flag:always
+	}
+}
+
+scripted_trigger house_not_allowed_to_yell_motto_trigger = {
+	OR = {
+		NOT = { exists = house }
+		# Historical
+		dynasty = dynasty:1055
+		house = house:house_british_isles_wessex
+		# Vanity: because they're long.
+		dynasty = dynasty:vanity_riedinger
+		dynasty = dynasty:vanity_kaltsogiannis
+		# Vanity: because their punctuation screws things up.
+		dynasty = dynasty:vanity_bjarnehed
+		dynasty = dynasty:vanity_daflos
+		dynasty = dynasty:vanity_welch
+		dynasty = dynasty:vanity_opara
+		dynasty = dynasty:vanity_beaumont
+	}
+}
+
+scripted_trigger rocky_locale_trigger = {
+	OR = {
+		terrain = hills
+		terrain = mountains
+		terrain = desert_mountains
+	}
+}
+
+##################################################
+# FIGHT EFFECTS
+
+# Clear everything that only lasts one round.
+scripted_effect d20_reset_round_effect = {
+	set_variable = {
+		name = d20_move_hit
+		value = 0
+	}
+	set_variable = {
+		name = d20_move_ac
+		value = 0
+	}
+	set_variable = {
+		name = d20_hit_bonus
+		value = 0
+	}
+	set_variable = {
+		name = d20_ac_bonus
+		value = 0
+	}
+	# Moves this mod doesn't know deal 1d6.
+	set_variable = {
+		name = d20_dice
+		value = 1
+	}
+	set_variable = {
+		name = d20_die_size
+		value = 6
+	}
+	remove_variable = d20_sure_kill
+}
+
+# Get a fighter ready for a new fight.
+scripted_effect d20_set_up_fighter_effect = {
+	d20_reset_round_effect = yes
+	remove_variable = d20_last_move
+	remove_variable = d20_result
+	remove_variable = d20_skip_wounds
+	remove_variable = d20_used_hurt_me_better
+	remove_variable = d20_has_extra_moves
+	remove_variable = d20_choosing_extra_move
+	remove_variable = d20_crocodile_here
+	set_variable = {
+		name = d20_foe
+		value = $FOE$
+	}
+	set_variable = {
+		name = d20_start_prowess
+		value = prowess
+	}
+	set_variable = {
+		name = d20_armour
+		value = d20_armour_value
+	}
+	set_variable = {
+		name = d20_edge
+		value = 0
+	}
+	set_variable = {
+		name = d20_max_hp
+		value = d20_starting_hp_value
+	}
+	set_variable = {
+		name = d20_hp
+		value = var:d20_max_hp
+	}
+	set_variable = {
+		name = d20_damage_taken
+		value = 0
+	}
+	set_variable = {
+		name = d20_points
+		value = {
+			value = d20_starting_points
+			add = d20_elite_points_value
+			max = d20_points_cap
+		}
+	}
+	random = {
+		chance = d20_crocodile_chance
+		set_variable = {
+			name = d20_crocodile_here
+			value = yes
+		}
+	}
+}
+
+# Lasting bonuses and penalties to hit rolls and armour class.
+scripted_effect d20_gain_edge_effect = {
+	set_variable = {
+		name = d20_edge
+		value = {
+			value = var:d20_edge
+			add = $AMOUNT$
+			max = d20_edge_limit
+			min = {
+				value = 0
+				subtract = d20_edge_limit
+			}
+		}
+	}
+}
+scripted_effect d20_lose_edge_effect = {
+	set_variable = {
+		name = d20_edge
+		value = {
+			value = var:d20_edge
+			subtract = $AMOUNT$
+			min = {
+				value = 0
+				subtract = d20_edge_limit
+			}
+		}
+	}
+}
+
+# Every move runs this: note the move, pay its points, and set up its attack.
+scripted_effect d20_use_move_effect = {
+	set_variable = {
+		name = d20_last_move
+		value = flag:$MOVE$
+	}
+	# The base game's results events and death rattles read these.
+	if = {
+		limit = { this = scope:sc_attacker }
+		save_scope_value_as = {
+			name = sc_attacker_last_move
+			value = flag:$MOVE$
+		}
+	}
+	else = {
+		save_scope_value_as = {
+			name = sc_defender_last_move
+			value = flag:$MOVE$
+		}
+	}
+	change_variable = {
+		name = d20_points
+		subtract = d20_$MOVE$_cost
+	}
+	set_variable = {
+		name = d20_move_hit
+		value = $HIT$
+	}
+	set_variable = {
+		name = d20_move_ac
+		value = d20_$MOVE$_ac
+	}
+	set_variable = {
+		name = d20_dice
+		value = $DICE$
+	}
+	set_variable = {
+		name = d20_die_size
+		value = $DIE$
+	}
+}
+
+# How good is a move for the AI right now?
+## SELF, FOE: lasting points gained by this fighter, or lost by the opponent. FOE_AC: armour class the opponent loses this round.
+scripted_effect d20_rate_move_effect = {
+	set_local_variable = {
+		name = d20_ai_$MOVE$
+		value = {
+			# How far a roll of 0 would be above the opponent's armour class.
+			value = d20_to_hit_value
+			add = d20_$MOVE$_hit
+			add = $FOE_AC$
+			subtract = scope:my_foe.d20_armour_class_value
+			save_temporary_value_as = d20_ai_margin
+			# Chance of a hit, plus chance of a strong hit...
+			value = {
+				value = scope:d20_ai_margin
+				add = 21
+				divide = 20
+				min = 0.05
+				max = 0.95
+			}
+			add = {
+				value = scope:d20_ai_margin
+				add = 21
+				subtract = d20_strong_margin
+				divide = 20
+				min = 0.05
+				max = 1
+			}
+			# ...times average damage. There's no use in more than the opponent has left.
+			multiply = {
+				value = d20_$MOVE$_die
+				add = 1
+				divide = 2
+				multiply = d20_$MOVE$_dice
+			}
+			max = scope:my_foe.var:d20_hp
+			# Then the lasting effects, armour class, and cost.
+			add = {
+				value = $SELF$
+				add = $FOE$
+				multiply = d20_ai_edge_weight
+			}
+			add = {
+				value = d20_$MOVE$_ac
+				multiply = d20_ai_ac_weight
+			}
+			subtract = {
+				value = d20_$MOVE$_cost
+				multiply = d20_ai_cost_weight
+			}
+			# Raise it to the fourth power, so better moves clearly stand out.
+			add = 1
+			min = 0.3
+			save_temporary_value_as = d20_ai_worth
+			multiply = scope:d20_ai_worth
+			multiply = scope:d20_ai_worth
+			multiply = scope:d20_ai_worth
+		}
+	}
+}
+
+# Moves from other mods may still change the base game's duel success and injury risk scores: turn those into hit and armour class.
+## 25 points of score is 1 point here; past 100, each further 100 is 1 more.
+scripted_effect d20_convert_scores_effect = {
+	change_variable = {
+		name = d20_move_hit
+		add = {
+			value = {
+				value = var:$SIDE$_duel_success_score
+				max = 100
+				divide = 25
+				round = yes
+			}
+			add = {
+				value = var:$SIDE$_duel_success_score
+				subtract = 100
+				min = 0
+				divide = 100
+				round = yes
+			}
+		}
+	}
+	change_variable = {
+		name = d20_move_ac
+		subtract = {
+			value = {
+				value = var:$SIDE$_injury_risk_score
+				max = 100
+				divide = 25
+				round = yes
+			}
+			add = {
+				value = var:$SIDE$_injury_risk_score
+				subtract = 100
+				min = 0
+				divide = 100
+				round = yes
+			}
+		}
+	}
+	set_variable = {
+		name = $SIDE$_duel_success_score
+		value = 0
+	}
+	set_variable = {
+		name = $SIDE$_injury_risk_score
+		value = 0
+	}
+}
+
+# One fighter's attack on the other.
+scripted_effect d20_attack_effect = {
+	set_variable = {
+		name = d20_shown_bonus
+		value = d20_to_hit_value
+	}
+	set_variable = {
+		name = d20_shown_ac
+		value = $FOE$.d20_armour_class_value
+	}
+	set_variable = {
+		name = d20_shown_damage
+		value = 0
+	}
+	set_variable = {
+		name = d20_shown_roll
+		value = {
+			integer_range = {
+				min = 1
+				max = 20
+			}
+		}
+	}
+	set_variable = {
+		name = d20_margin
+		value = {
+			value = var:d20_shown_roll
+			add = var:d20_shown_bonus
+			subtract = var:d20_shown_ac
+		}
+	}
+	# How many times over do we roll the damage dice?
+	set_variable = {
+		name = d20_multiplier
+		value = 0
+	}
+	if = {
+		limit = { has_variable = d20_sure_kill }
+		set_variable = {
+			name = d20_result
+			value = flag:crocodile
+		}
+		set_variable = {
+			name = d20_shown_roll
+			value = 20
+		}
+		set_variable = {
+			name = d20_shown_damage
+			value = $FOE$.var:d20_hp
+		}
+	}
+	else_if = {
+		limit = { var:d20_shown_roll = 1 }
+		set_variable = {
+			name = d20_result
+			value = flag:fumble
+		}
+		change_variable = {
+			name = d20_damage_taken
+			add = d20_fumble_damage
+		}
+	}
+	else_if = {
+		limit = { var:d20_margin >= d20_devastating_margin }
+		set_variable = {
+			name = d20_result
+			value = flag:devastating
+		}
+		set_variable = {
+			name = d20_multiplier
+			value = 3
+		}
+	}
+	else_if = {
+		limit = {
+			OR = {
+				var:d20_shown_roll = 20
+				var:d20_margin >= d20_strong_margin
+			}
+		}
+		set_variable = {
+			name = d20_result
+			value = flag:strong
+		}
+		set_variable = {
+			name = d20_multiplier
+			value = 2
+		}
+	}
+	else_if = {
+		limit = { var:d20_margin >= 0 }
+		set_variable = {
+			name = d20_result
+			value = flag:hit
+		}
+		set_variable = {
+			name = d20_multiplier
+			value = 1
+		}
+	}
+	else = {
+		set_variable = {
+			name = d20_result
+			value = flag:miss
+		}
+	}
+	# Roll the damage, one die at a time.
+	if = {
+		limit = { var:d20_multiplier > 0 }
+		change_variable = {
+			name = d20_multiplier
+			multiply = var:d20_dice
+		}
+		while = {
+			count = var:d20_multiplier
+			change_variable = {
+				name = d20_shown_damage
+				add = {
+					integer_range = {
+						min = 1
+						max = var:d20_die_size
+					}
+				}
+			}
+		}
+	}
+	$FOE$ = {
+		change_variable = {
+			name = d20_damage_taken
+			add = $ME$.var:d20_shown_damage
+		}
+	}
+	remove_variable = d20_multiplier
+	remove_variable = d20_margin
+}
+
+# Take this round's damage off HP.
+scripted_effect d20_take_damage_effect = {
+	if = {
+		limit = { var:d20_damage_taken < 0 }
+		set_variable = {
+			name = d20_damage_taken
+			value = 0
+		}
+	}
+	change_variable = {
+		name = d20_hp
+		subtract = var:d20_damage_taken
+	}
+	# Show the opponent's damage as it turned out, in case another mod changed it.
+	$FOE$ = {
+		if = {
+			limit = {
+				NOR = {
+					var:d20_result = flag:miss
+					var:d20_result = flag:fumble
+				}
+			}
+			set_variable = {
+				name = d20_shown_damage
+				value = scope:$SIDE$.var:d20_damage_taken
+			}
+			if = {
+				limit = {
+					scope:$SIDE$ = {
+						var:d20_result = flag:fumble
+					}
+				}
+				change_variable = {
+					name = d20_shown_damage
+					subtract = d20_fumble_damage
+				}
+			}
+			if = {
+				limit = { var:d20_shown_damage < 0 }
+				set_variable = {
+					name = d20_shown_damage
+					value = 0
+				}
+			}
+		}
+	}
+}
+
+# Name the winner, in the terms the base game expects.
+scripted_effect d20_declare_victor_effect = {
+	save_scope_value_as = {
+		name = sc_finished
+		value = yes
+	}
+	$VICTOR$ = { save_scope_as = sc_victor }
+	$LOSER$ = { save_scope_as = sc_loser }
+	save_scope_value_as = {
+		name = victory_type
+		value = flag:$TYPE$
+	}
+}
+
+# Did the loser only go down because of their own fumble?
+scripted_effect d20_declare_knockout_effect = {
+	if = {
+		limit = {
+			$LOSER$ = {
+				var:d20_result = flag:fumble
+				var:d20_hp > {
+					value = 0
+					subtract = d20_fumble_damage
+				}
+			}
+		}
+		d20_declare_victor_effect = {
+			VICTOR = $VICTOR$
+			LOSER = $LOSER$
+			TYPE = mistake
+		}
+	}
+	else = {
+		d20_declare_victor_effect = {
+			VICTOR = $VICTOR$
+			LOSER = $LOSER$
+			TYPE = skill
+		}
+	}
+}
+
+# Each rolls a d20 plus their prowess modifier until one is ahead.
+scripted_effect d20_roll_off_effect = {
+	scope:sc_attacker = {
+		set_variable = {
+			name = d20_roll_off
+			value = 0
+		}
+	}
+	scope:sc_defender = {
+		set_variable = {
+			name = d20_roll_off
+			value = 0
+		}
+	}
+	while = {
+		limit = { scope:sc_attacker.var:d20_roll_off = scope:sc_defender.var:d20_roll_off }
+		scope:sc_attacker = {
+			set_variable = {
+				name = d20_roll_off
+				value = {
+					integer_range = {
+						min = 1
+						max = 20
+					}
+					add = d20_prowess_modifier_value
+				}
+			}
+		}
+		scope:sc_defender = {
+			set_variable = {
+				name = d20_roll_off
+				value = {
+					integer_range = {
+						min = 1
+						max = 20
+					}
+					add = d20_prowess_modifier_value
+				}
+			}
+		}
+	}
+	if = {
+		limit = { scope:sc_attacker.var:d20_roll_off > scope:sc_defender.var:d20_roll_off }
+		d20_declare_victor_effect = {
+			VICTOR = scope:sc_attacker
+			LOSER = scope:sc_defender
+			TYPE = sudden_death
+		}
+	}
+	else = {
+		d20_declare_victor_effect = {
+			VICTOR = scope:sc_defender
+			LOSER = scope:sc_attacker
+			TYPE = sudden_death
+		}
+	}
+}
+
+# In a fixed match, the winner never drops below 1 HP.
+scripted_effect d20_protect_fixed_winner_effect = {
+	if = {
+		limit = {
+			scope:fixed = flag:$SIDE$
+			scope:$SIDE$.var:d20_hp < 1
+		}
+		scope:$SIDE$ = {
+			set_variable = {
+				name = d20_hp
+				value = 1
+			}
+		}
+	}
+}
+
+# Has anyone won?
+scripted_effect d20_find_victor_effect = {
+	# Someone is out of HP.
+	if = {
+		limit = {
+			OR = {
+				scope:sc_attacker.var:d20_hp <= 0
+				scope:sc_defender.var:d20_hp <= 0
+			}
+		}
+		# If both are, whoever is less far below 0 wins.
+		if = {
+			limit = { scope:sc_attacker.var:d20_hp > scope:sc_defender.var:d20_hp }
+			d20_declare_knockout_effect = {
+				VICTOR = scope:sc_attacker
+				LOSER = scope:sc_defender
+			}
+		}
+		else_if = {
+			limit = { scope:sc_defender.var:d20_hp > scope:sc_attacker.var:d20_hp }
+			d20_declare_knockout_effect = {
+				VICTOR = scope:sc_defender
+				LOSER = scope:sc_attacker
+			}
+		}
+		else = { d20_roll_off_effect = yes }
+	}
+	# The last round is over.
+	else_if = {
+		limit = { scope:sc_defender.var:current_round >= d20_round_limit }
+		# A fixed match goes the way it was meant to.
+		if = {
+			limit = { scope:fixed = flag:sc_attacker }
+			d20_declare_victor_effect = {
+				VICTOR = scope:sc_attacker
+				LOSER = scope:sc_defender
+				TYPE = sudden_death
+			}
+		}
+		else_if = {
+			limit = { scope:fixed = flag:sc_defender }
+			d20_declare_victor_effect = {
+				VICTOR = scope:sc_defender
+				LOSER = scope:sc_attacker
+				TYPE = sudden_death
+			}
+		}
+		# Otherwise the larger share of HP left wins. Multiplying across avoids rounding.
+		else = {
+			scope:sc_attacker = {
+				set_variable = {
+					name = d20_share
+					value = {
+						value = var:d20_hp
+						multiply = scope:sc_defender.var:d20_max_hp
+					}
+				}
+			}
+			scope:sc_defender = {
+				set_variable = {
+					name = d20_share
+					value = {
+						value = var:d20_hp
+						multiply = scope:sc_attacker.var:d20_max_hp
+					}
+				}
+			}
+			if = {
+				limit = { scope:sc_attacker.var:d20_share > scope:sc_defender.var:d20_share }
+				d20_declare_victor_effect = {
+					VICTOR = scope:sc_attacker
+					LOSER = scope:sc_defender
+					TYPE = sudden_death
+				}
+			}
+			else_if = {
+				limit = { scope:sc_defender.var:d20_share > scope:sc_attacker.var:d20_share }
+				d20_declare_victor_effect = {
+					VICTOR = scope:sc_defender
+					LOSER = scope:sc_attacker
+					TYPE = sudden_death
+				}
+			}
+			else = { d20_roll_off_effect = yes }
+		}
+	}
+}
+
+# Clean up our variables. Those shown in the results events fade by themselves later on.
+scripted_effect d20_clean_up_fighter_effect = {
+	if = {
+		# Only if they're alive, as otherwise we get errors.
+		limit = { is_alive = yes }
+		remove_variable = d20_foe
+		remove_variable = d20_start_prowess
+		remove_variable = d20_armour
+		remove_variable = d20_edge
+		remove_variable = d20_points
+		remove_variable = d20_damage_taken
+		remove_variable = d20_move_hit
+		remove_variable = d20_move_ac
+		remove_variable = d20_hit_bonus
+		remove_variable = d20_ac_bonus
+		remove_variable = d20_dice
+		remove_variable = d20_die_size
+		remove_variable = d20_sure_kill
+		remove_variable = d20_last_move
+		remove_variable = d20_result
+		remove_variable = d20_share
+		remove_variable = d20_roll_off
+		remove_variable = d20_skip_wounds
+		remove_variable = d20_used_hurt_me_better
+		remove_variable = d20_has_extra_moves
+		remove_variable = d20_choosing_extra_move
+		remove_variable = d20_crocodile_here
+		d20_fade_variable_effect = { NAME = d20_hp }
+		d20_fade_variable_effect = { NAME = d20_max_hp }
+		d20_fade_variable_effect = { NAME = d20_shown_roll }
+		d20_fade_variable_effect = { NAME = d20_shown_bonus }
+		d20_fade_variable_effect = { NAME = d20_shown_ac }
+		d20_fade_variable_effect = { NAME = d20_shown_damage }
+	}
+}
+scripted_effect d20_fade_variable_effect = {
+	if = {
+		limit = { has_variable = $NAME$ }
+		set_variable = {
+			name = $NAME$
+			value = var:$NAME$
+			days = 90
+		}
+	}
+}
+scripted_effect d20_clean_up_effect = {
+	scope:sc_attacker = { d20_clean_up_fighter_effect = yes }
+	scope:sc_defender = { d20_clean_up_fighter_effect = yes }
+}
+
+# Someone died before the fight was over: call it off, as the base game does.
+scripted_effect d20_call_off_fight_effect = {
+	hidden_effect = {
+		remove_single_combat_info_effect = yes
+		d20_clean_up_effect = yes
+	}
+	scope:sc_defender = {
+		if = {
+			limit = { is_alive = yes }
+			remove_variable = engaged_in_single_combat
+		}
+	}
+	scope:sc_attacker = {
+		if = {
+			limit = { is_alive = yes }
+			remove_variable = engaged_in_single_combat
+		}
+	}
+	scope:sc_attacker = { trigger_event = single_combat.1006 }
+}
+
+# Go to the next step of the round, as long as both fighters still live.
+scripted_effect d20_next_step_effect = {
+	if = {
+		limit = {
+			scope:sc_attacker = { is_alive = yes }
+			scope:sc_defender = { is_alive = yes }
+		}
+		scope:$WHO$ = { trigger_event = $EVENT$ }
+	}
+	else = { d20_call_off_fight_effect = yes }
+}
+
+# A fighter has picked: on to the other fighter, or to the rolls if both have.
+scripted_effect d20_move_chosen_effect = {
+	if = {
+		limit = { this = scope:sc_defender }
+		d20_next_step_effect = {
+			WHO = sc_attacker
+			EVENT = single_combat.7001
+		}
+	}
+	else = {
+		d20_next_step_effect = {
+			WHO = sc_attacker
+			EVENT = single_combat.0021
+		}
+	}
+}
+
+# Run one of the hooks for other mods, for both fighters.
+scripted_effect d20_fire_hook_effect = {
+	scope:sc_defender = {
+		trigger_event = { on_action = $HOOK$ }
+	}
+	scope:sc_attacker = {
+		trigger_event = { on_action = $HOOK$ }
+	}
+}
+
+##################################################
+# MOVES
+# Numbers are in the values file; only side effects are spelled out here.
+
+scripted_effect combat_move_wrath_of_highgod_piety_reward_effect = {
+	# Non-scripted values used to keep the piety amount low; you might take this option several times in one duel, so we don't really want you to be farming piety from it.
+
+	# Righteous faiths give little piety
+	if = {
+		limit = {
+			faith = {
+				faith_hostility_level = {
+					target = $MY_FOE$.faith
+					value = faith_fully_accepted_level
+				}
+			}
+		}
+		add_piety = 10
+	}
+	# Astray faiths are a bit further from the light
+	else_if = {
+		limit = {
+			faith = {
+				faith_hostility_level = {
+					target = $MY_FOE$.faith
+					value = faith_astray_level
+				}
+			}
+		}
+		add_piety = 25
+	}
+	# Hostile faiths make HighGod sit up and take notice
+	else_if = {
+		limit = {
+			faith = {
+				faith_hostility_level = {
+					target = $MY_FOE$.faith
+					value = faith_hostile_level
+				}
+			}
+		}
+		add_piety = 50
+	}
+	# Evil faiths are actually worth writing home about
+	else_if = {
+		limit = {
+			faith = {
+				faith_hostility_level = {
+					target = $MY_FOE$.faith
+					value = faith_evil_level
+				}
+			}
+		}
+		add_piety = 75
+	}
+}
+
+scripted_effect d20_move_hard_grit_effect = {
+	d20_gain_edge_effect = { AMOUNT = d20_hard_grit_edge }
+	custom_tooltip = d20_single_combat.tt.hard_grit
+	d20_use_move_effect = {
+		MOVE = hard_grit
+		HIT = d20_hard_grit_hit
+		DICE = d20_hard_grit_dice
+		DIE = d20_hard_grit_die
+	}
+}
+
+scripted_effect d20_move_desert_warrior_effect = {
+	d20_gain_edge_effect = { AMOUNT = d20_desert_warrior_edge }
+	custom_tooltip = d20_single_combat.tt.desert_warrior
+	d20_use_move_effect = {
+		MOVE = desert_warrior
+		HIT = d20_desert_warrior_hit
+		DICE = d20_desert_warrior_dice
+		DIE = d20_desert_warrior_die
+	}
+}
+
+scripted_effect d20_move_jungle_stalker_effect = {
+	d20_gain_edge_effect = { AMOUNT = d20_jungle_stalker_edge }
+	custom_tooltip = d20_single_combat.tt.jungle_stalker
+	d20_use_move_effect = {
+		MOVE = jungle_stalker
+		HIT = d20_jungle_stalker_hit
+		DICE = d20_jungle_stalker_dice
+		DIE = d20_jungle_stalker_die
+	}
+}
+
+scripted_effect d20_move_open_terrain_expert_effect = {
+	d20_gain_edge_effect = { AMOUNT = d20_open_terrain_expert_edge }
+	custom_tooltip = d20_single_combat.tt.open_terrain_expert
+	d20_use_move_effect = {
+		MOVE = open_terrain_expert
+		HIT = d20_open_terrain_expert_hit
+		DICE = d20_open_terrain_expert_dice
+		DIE = d20_open_terrain_expert_die
+	}
+}
+
+scripted_effect d20_move_rough_terrain_expert_effect = {
+	d20_gain_edge_effect = { AMOUNT = d20_rough_terrain_expert_edge }
+	custom_tooltip = d20_single_combat.tt.rough_terrain_expert
+	d20_use_move_effect = {
+		MOVE = rough_terrain_expert
+		HIT = d20_rough_terrain_expert_hit
+		DICE = d20_rough_terrain_expert_dice
+		DIE = d20_rough_terrain_expert_die
+	}
+}
+
+scripted_effect d20_move_forest_fighter_effect = {
+	d20_gain_edge_effect = { AMOUNT = d20_forest_fighter_edge }
+	custom_tooltip = d20_single_combat.tt.forest_fighter
+	d20_use_move_effect = {
+		MOVE = forest_fighter
+		HIT = d20_forest_fighter_hit
+		DICE = d20_forest_fighter_dice
+		DIE = d20_forest_fighter_die
+	}
+}
+
+scripted_effect d20_move_raaargh_effect = {
+	add_stress = medium_stress_loss
+	d20_use_move_effect = {
+		MOVE = raaargh
+		HIT = d20_raaargh_hit
+		DICE = d20_raaargh_dice
+		DIE = d20_raaargh_die
+	}
+}
+
+scripted_effect d20_move_hurt_me_better_effect = {
+	# The first use turns a wound into an advantage; otherwise it is a smaller, plain bonus.
+	if = {
+		limit = {
+			has_trait = wounded
+			NOT = { has_variable = d20_used_hurt_me_better }
+		}
+		set_variable = {
+			name = d20_used_hurt_me_better
+			value = yes
+		}
+		if = {
+			limit = { has_trait = wounded_1 }
+			d20_gain_edge_effect = { AMOUNT = d20_hurt_me_better_edge_wounded_1 }
+		}
+		else_if = {
+			limit = { has_trait = wounded_2 }
+			d20_gain_edge_effect = { AMOUNT = d20_hurt_me_better_edge_wounded_2 }
+		}
+		else = {
+			d20_gain_edge_effect = { AMOUNT = d20_hurt_me_better_edge_wounded_3 }
+		}
+	}
+	else = {
+		d20_gain_edge_effect = { AMOUNT = d20_hurt_me_better_edge }
+	}
+	custom_tooltip = d20_single_combat.tt.hurt_me_better
+	d20_use_move_effect = {
+		MOVE = hurt_me_better
+		HIT = d20_hurt_me_better_hit
+		DICE = d20_hurt_me_better_dice
+		DIE = d20_hurt_me_better_die
+	}
+}
+
+scripted_effect d20_move_blade_dance_effect = {
+	add_prestige = combat_move_blade_dance_value
+	d20_use_move_effect = {
+		MOVE = blade_dance
+		HIT = d20_blade_dance_hit
+		DICE = d20_blade_dance_dice
+		DIE = d20_blade_dance_die
+	}
+}
+
+scripted_effect d20_move_technique_from_legend_effect = {
+	d20_use_move_effect = {
+		MOVE = technique_from_legend
+		HIT = d20_technique_from_legend_hit
+		DICE = d20_technique_from_legend_dice
+		DIE = d20_technique_from_legend_die
+	}
+}
+
+scripted_effect d20_move_stoic_veteran_effect = {
+	add_character_modifier = {
+		modifier = combat_move_stoic_veteran_modifier
+		years = 5
+	}
+	d20_use_move_effect = {
+		MOVE = stoic_veteran
+		HIT = d20_stoic_veteran_hit
+		DICE = d20_stoic_veteran_dice
+		DIE = d20_stoic_veteran_die
+	}
+}
+
+scripted_effect d20_move_pocket_silver_effect = {
+	# We deliberately don't use pay_short_term_gold, since that'll read weirdly to the player.
+	remove_short_term_gold = combat_move_pocket_silver_value
+	scope:my_foe = { add_gold = combat_move_pocket_silver_value }
+	d20_use_move_effect = {
+		MOVE = pocket_silver
+		HIT = d20_pocket_silver_hit
+		DICE = d20_pocket_silver_dice
+		DIE = d20_pocket_silver_die
+	}
+}
+
+scripted_effect d20_move_martial_voice_effect = {
+	scope:my_foe = {
+		# Arrogant characters are a bit less susceptible to this.
+		if = {
+			limit = { has_trait = arrogant }
+			d20_lose_edge_effect = { AMOUNT = d20_martial_voice_foe_edge_arrogant }
+		}
+		else = {
+			d20_lose_edge_effect = { AMOUNT = d20_martial_voice_foe_edge }
+		}
+	}
+	custom_tooltip = d20_single_combat.tt.martial_voice
+	d20_use_move_effect = {
+		MOVE = martial_voice
+		HIT = d20_martial_voice_hit
+		DICE = d20_martial_voice_dice
+		DIE = d20_martial_voice_die
+	}
+}
+
+scripted_effect d20_move_butchery_effect = {
+	add_dread = combat_move_butchery_dread_value
+	d20_use_move_effect = {
+		MOVE = butchery
+		HIT = d20_butchery_hit
+		DICE = d20_butchery_dice
+		DIE = d20_butchery_die
+	}
+}
+
+scripted_effect d20_move_like_a_viper_effect = {
+	scope:my_foe = {
+		change_variable = {
+			name = d20_ac_bonus
+			subtract = d20_like_a_viper_foe_ac
+		}
+	}
+	custom_tooltip = d20_single_combat.tt.like_a_viper
+	d20_use_move_effect = {
+		MOVE = like_a_viper
+		HIT = d20_like_a_viper_hit
+		DICE = d20_like_a_viper_dice
+		DIE = d20_like_a_viper_die
+	}
+}
+
+scripted_effect d20_move_mocking_boast_effect = {
+	scope:my_foe = {
+		d20_lose_edge_effect = { AMOUNT = d20_mocking_boast_foe_edge }
+		# Arrogant characters are a bit more susceptible.
+		if = {
+			limit = { has_trait = arrogant }
+			add_stress = medium_stress_gain
+		}
+		else = { add_stress = minor_stress_gain }
+	}
+	custom_tooltip = d20_single_combat.tt.mocking_boast
+	d20_use_move_effect = {
+		MOVE = mocking_boast
+		HIT = d20_mocking_boast_hit
+		DICE = d20_mocking_boast_dice
+		DIE = d20_mocking_boast_die
+	}
+}
+
+scripted_effect d20_move_something_to_hide_effect = {
+	if = {
+		limit = { has_strong_usable_hook = scope:my_foe }
+		scope:my_foe = {
+			d20_lose_edge_effect = { AMOUNT = d20_something_to_hide_foe_edge_strong }
+		}
+	}
+	else = {
+		scope:my_foe = {
+			d20_lose_edge_effect = { AMOUNT = d20_something_to_hide_foe_edge }
+		}
+	}
+	custom_tooltip = d20_single_combat.tt.something_to_hide
+	d20_use_move_effect = {
+		MOVE = something_to_hide
+		HIT = d20_something_to_hide_hit
+		DICE = d20_something_to_hide_dice
+		DIE = d20_something_to_hide_die
+	}
+}
+
+scripted_effect d20_move_feint_and_stab_effect = {
+	add_character_modifier = {
+		modifier = combat_move_feint_and_stab_modifier
+		years = 5
+	}
+	d20_use_move_effect = {
+		MOVE = feint_and_stab
+		HIT = d20_feint_and_stab_hit
+		DICE = d20_feint_and_stab_dice
+		DIE = d20_feint_and_stab_die
+	}
+}
+
+scripted_effect d20_move_wrath_of_highgod_effect = {
+	combat_move_wrath_of_highgod_piety_reward_effect = { MY_FOE = scope:my_foe }
+	d20_use_move_effect = {
+		MOVE = wrath_of_highgod
+		HIT = d20_wrath_of_highgod_hit
+		DICE = d20_wrath_of_highgod_dice
+		DIE = d20_wrath_of_highgod_die
+	}
+}
+
+scripted_effect d20_move_is_that_a_crocodile_effect = {
+	# Maximum of one crocodile per fight.
+	save_scope_value_as = {
+		name = had_crocodile
+		value = yes
+	}
+	set_variable = {
+		name = d20_sure_kill
+		value = yes
+	}
+	custom_tooltip = d20_single_combat.tt.is_that_a_crocodile
+	d20_use_move_effect = {
+		MOVE = is_that_a_crocodile
+		HIT = 0
+		DICE = 1
+		DIE = 6
+	}
+}
+
+scripted_effect d20_move_reason_you_suck_speech_effect = {
+	add_prestige = combat_move_reason_you_suck_speech_value
+	d20_use_move_effect = {
+		MOVE = reason_you_suck_speech
+		HIT = d20_reason_you_suck_speech_hit
+		DICE = d20_reason_you_suck_speech_dice
+		DIE = d20_reason_you_suck_speech_die
+	}
+}
+
+scripted_effect d20_move_special_fallback_effect = {
+	d20_use_move_effect = {
+		MOVE = special_fallback
+		HIT = d20_special_fallback_hit
+		DICE = d20_special_fallback_dice
+		DIE = d20_special_fallback_die
+	}
+}
+
+scripted_effect d20_move_strict_guard_effect = {
+	d20_use_move_effect = {
+		MOVE = strict_guard
+		HIT = d20_strict_guard_hit
+		DICE = d20_strict_guard_dice
+		DIE = d20_strict_guard_die
+	}
+}
+
+scripted_effect d20_move_guard_effect = {
+	d20_use_move_effect = {
+		MOVE = guard
+		HIT = d20_guard_hit
+		DICE = d20_guard_dice
+		DIE = d20_guard_die
+	}
+}
+
+scripted_effect d20_move_wait_and_hope_effect = {
+	d20_use_move_effect = {
+		MOVE = wait_and_hope
+		HIT = d20_wait_and_hope_hit
+		DICE = d20_wait_and_hope_dice
+		DIE = d20_wait_and_hope_die
+	}
+}
+
+scripted_effect d20_move_confident_attack_effect = {
+	d20_use_move_effect = {
+		MOVE = confident_attack
+		HIT = d20_confident_attack_hit
+		DICE = d20_confident_attack_dice
+		DIE = d20_confident_attack_die
+	}
+}
+
+scripted_effect d20_move_probing_attack_effect = {
+	d20_use_move_effect = {
+		MOVE = probing_attack
+		HIT = d20_probing_attack_hit
+		DICE = d20_probing_attack_dice
+		DIE = d20_probing_attack_die
+	}
+}
+
+scripted_effect d20_move_surprise_attack_effect = {
+	if = {
+		limit = {
+			scope:my_foe = { has_trait = trusting }
+		}
+		d20_use_move_effect = {
+			MOVE = surprise_attack
+			HIT = d20_surprise_attack_hit_trusting
+			DICE = d20_surprise_attack_dice
+			DIE = d20_surprise_attack_die
+		}
+	}
+	else = {
+		d20_use_move_effect = {
+			MOVE = surprise_attack
+			HIT = d20_surprise_attack_hit_low
+			DICE = d20_surprise_attack_dice
+			DIE = d20_surprise_attack_die
+		}
+		change_variable = {
+			name = d20_move_hit
+			add = {
+				integer_range = {
+					min = 0
+					max = {
+						value = d20_surprise_attack_hit_high
+						subtract = d20_surprise_attack_hit_low
+					}
+				}
+			}
+		}
+	}
+}
+
+scripted_effect d20_move_tire_opponent_effect = {
+	d20_use_move_effect = {
+		MOVE = tire_opponent
+		HIT = d20_tire_opponent_hit
+		DICE = d20_tire_opponent_dice
+		DIE = d20_tire_opponent_die
+	}
+}
+
+scripted_effect d20_move_unsure_attack_effect = {
+	d20_use_move_effect = {
+		MOVE = unsure_attack
+		HIT = d20_unsure_attack_hit
+		DICE = d20_unsure_attack_dice
+		DIE = d20_unsure_attack_die
+	}
+}
+
+scripted_effect d20_move_taunt_effect = {
+	scope:my_foe = {
+		add_character_modifier = { modifier = combat_move_taunt_modifier }
+	}
+	d20_use_move_effect = {
+		MOVE = taunt
+		HIT = d20_taunt_hit
+		DICE = d20_taunt_dice
+		DIE = d20_taunt_die
+	}
+}
+
+scripted_effect d20_move_expert_onslaught_effect = {
+	d20_use_move_effect = {
+		MOVE = expert_onslaught
+		HIT = d20_expert_onslaught_hit
+		DICE = d20_expert_onslaught_dice
+		DIE = d20_expert_onslaught_die
+	}
+}
+
+scripted_effect d20_move_onslaught_effect = {
+	d20_use_move_effect = {
+		MOVE = onslaught
+		HIT = d20_onslaught_hit
+		DICE = d20_onslaught_dice
+		DIE = d20_onslaught_die
+	}
+}
+
+scripted_effect d20_move_enthusiastic_onslaught_effect = {
+	d20_use_move_effect = {
+		MOVE = enthusiastic_onslaught
+		HIT = d20_enthusiastic_onslaught_hit
+		DICE = d20_enthusiastic_onslaught_dice
+		DIE = d20_enthusiastic_onslaught_die
+	}
+}
+
+scripted_effect d20_move_pocket_sand_effect = {
+	scope:my_foe = {
+		d20_lose_edge_effect = { AMOUNT = d20_pocket_sand_foe_edge }
+	}
+	custom_tooltip = d20_single_combat.tt.pocket_sand
+	d20_use_move_effect = {
+		MOVE = pocket_sand
+		HIT = d20_pocket_sand_hit
+		DICE = d20_pocket_sand_dice
+		DIE = d20_pocket_sand_die
+	}
+}
+
+scripted_effect d20_move_nut_em_effect = {
+	d20_gain_edge_effect = { AMOUNT = d20_nut_em_edge }
+	scope:my_foe = {
+		d20_lose_edge_effect = { AMOUNT = d20_nut_em_foe_edge }
+	}
+	custom_tooltip = d20_single_combat.tt.nut_em
+	d20_use_move_effect = {
+		MOVE = nut_em
+		HIT = d20_nut_em_hit
+		DICE = d20_nut_em_dice
+		DIE = d20_nut_em_die
+	}
+}
+
+scripted_effect d20_move_lightning_assault_effect = {
+	d20_use_move_effect = {
+		MOVE = lightning_assault
+		HIT = d20_lightning_assault_hit
+		DICE = d20_lightning_assault_dice
+		DIE = d20_lightning_assault_die
+	}
+}
+
+scripted_effect d20_move_hail_mary_effect = {
+	d20_use_move_effect = {
+		MOVE = hail_mary
+		HIT = d20_hail_mary_hit
+		DICE = d20_hail_mary_dice
+		DIE = d20_hail_mary_die
+	}
+}
+
+scripted_effect d20_move_put_the_boot_in_effect = {
+	d20_use_move_effect = {
+		MOVE = put_the_boot_in
+		HIT = d20_put_the_boot_in_hit
+		DICE = d20_put_the_boot_in_dice
+		DIE = d20_put_the_boot_in_die
+	}
+}
+
+scripted_effect d20_move_attempt_disarm_effect = {
+	scope:my_foe = {
+		d20_lose_edge_effect = { AMOUNT = d20_attempt_disarm_foe_edge }
+	}
+	custom_tooltip = d20_single_combat.tt.attempt_disarm
+	d20_use_move_effect = {
+		MOVE = attempt_disarm
+		HIT = d20_attempt_disarm_hit
+		DICE = d20_attempt_disarm_dice
+		DIE = d20_attempt_disarm_die
+	}
+}
+
+##################################################
+# THE END OF THE FIGHT
+# Copied from the base game's events/single_combat_events.txt. The only changes are marked D20, and that the legend seed goes to the victor.
+
+scripted_effect work_out_wounds_or_death_effect = {
+	#Fatality:Practice - no wounds, please
+	if = {
+		limit = { scope:fatality = flag:practice }
+		# No extra effect.
+	}
+	# Fatality:No = death has been disabled.
+	if = {
+		limit = { scope:fatality = flag:no }
+		scope:sc_loser = {
+			increase_wounds_no_death_effect = { REASON = duel }
+		}
+	}
+	# Fatality:Possible = death is only possible via wounds.
+	else_if = {
+		limit = { scope:fatality = flag:possible }
+		scope:sc_loser = {
+			increase_wounds_effect = { REASON = duel }
+		}
+	}
+	# Fatality:Default = death is only possible for non-tribals, and always for tribals, taking scope:sc_attacker as the instigating government.
+	else_if = {
+		limit = { scope:fatality = flag:default }
+		if = {
+			limit = { fatality_default_will_die_trigger = yes }
+			if = {
+				limit = {
+					scope:sc_victor = {
+						tgp_cranial_trophies_collection_trigger = yes
+					}
+				}
+				tgp_cranial_trophies_beheading_effect = {
+					KILLER = scope:sc_victor
+					DEAD = scope:sc_loser
+				}
+			}
+			scope:sc_loser = {
+				death = {
+					killer = scope:sc_victor
+					death_reason = death_duel
+				}
+			}
+		}
+		else = {
+			scope:sc_loser = {
+				increase_wounds_effect = { REASON = duel }
+			}
+		}
+	}
+	# Fatality:Always = losing is always fatal.
+	else_if = {
+		limit = { scope:fatality = flag:always }
+		scope:sc_victor = {
+			if = {
+				limit = {
+					this = scope:sc_attacker
+					NOT = { has_execute_reason = scope:sc_loser }
+				}
+				add_kinslayer_trait_or_nothing_effect = { VICTIM = scope:sc_loser }
+			}
+		}
+		if = {
+			limit = {
+				scope:sc_victor = {
+					tgp_cranial_trophies_collection_trigger = yes
+				}
+			}
+			tgp_cranial_trophies_beheading_effect = {
+				KILLER = scope:sc_victor
+				DEAD = scope:sc_loser
+			}
+		}
+		scope:sc_loser = {
+			death = {
+				killer = scope:sc_victor
+				death_reason = death_duel
+			}
+		}
+	}
+}
+
+scripted_effect finalise_combat_results_effect = {
+	# Determine if a death rattle is applicable, and if so, set which one.
+	scope:sc_loser = {
+		if  = {
+			limit = { duel_will_end_in_my_death_trigger = yes }
+			# First off, we look to see if scope:sc_loser is prevented from talking.
+			## wordless
+			if = {
+				limit = {
+					OR = {
+						AND = {
+							this = scope:sc_defender
+							OR = {
+								scope:sc_attacker_last_move = flag:technique_from_legend
+								scope:sc_attacker_last_move = flag:hail_mary
+								scope:sc_attacker_last_move = flag:like_a_viper
+							}
+						}
+						AND = {
+							this = scope:sc_attacker
+							OR = {
+								scope:sc_defender_last_move = flag:onslaught
+								scope:sc_defender_last_move = flag:strict_guard
+								scope:sc_defender_last_move = flag:pocket_silver
+								scope:sc_defender_last_move = flag:blade_dance
+							}
+						}
+					}
+				}
+				save_scope_value_as = {
+					name = death_rattle
+					value = flag:wordless
+				}
+			}
+			## muffled
+			else_if = {
+				limit = {
+					OR = {
+						AND = {
+							this = scope:sc_defender
+							OR = {
+								scope:sc_attacker_last_move = flag:is_that_a_crocodile
+								AND = {
+									scope:sc_attacker_last_move = flag:rough_terrain_expert
+									scope:sc_defender.location = { terrain = wetlands }
+								}
+							}
+						}
+						AND = {
+							this = scope:sc_attacker
+							# Scope:sc_attacker currently only suffers this for the wetlands death. It'll need to be sub-AND'ed as above if any more are added.
+							scope:sc_defender_last_move = flag:rough_terrain_expert
+							scope:sc_defender.location = { terrain = wetlands }
+						}
+					}
+				}
+				save_scope_value_as = {
+					name = death_rattle
+					value = flag:muffled
+				}
+			}
+			## choking
+			else_if = {
+				limit = {
+					OR = {
+						AND = {
+							this = scope:sc_defender
+							OR = {
+								scope:sc_attacker_last_move = flag:wait_and_hope
+								scope:sc_attacker_last_move = flag:enthusiastic_onslaught
+								scope:sc_attacker_last_move = flag:pocket_sand
+								scope:sc_attacker_last_move = flag:expert_onslaught
+								scope:sc_attacker_last_move = flag:reason_you_suck_speech
+								scope:sc_attacker_last_move = flag:pocket_silver
+								scope:sc_attacker_last_move = flag:raaargh
+								scope:sc_attacker_last_move = flag:hard_grit
+								scope:sc_attacker_last_move = flag:butchery
+							}
+						}
+						AND = {
+							this = scope:sc_attacker
+							OR = {
+								scope:sc_defender_last_move = flag:wait_and_hope
+								scope:sc_defender_last_move = flag:unsure_attack
+								scope:sc_defender_last_move = flag:pocket_sand
+								scope:sc_defender_last_move = flag:nut_em
+								scope:sc_defender_last_move = flag:tire_opponent
+								scope:sc_defender_last_move = flag:martial_voice
+								scope:sc_defender_last_move = flag:is_that_a_crocodile
+								scope:sc_defender_last_move = flag:desert_warrior
+								scope:sc_defender_last_move = flag:butchery
+							}
+						}
+					}
+				}
+				save_scope_value_as = {
+					name = death_rattle
+					value = flag:choking
+				}
+			}
+			## pleading screams
+			else_if = {
+				limit = {
+					# We actually don't use this for scope:sc_defender anywhere at present.
+					this = scope:sc_attacker
+					scope:sc_defender_last_move = flag:expert_onslaught
+				}
+				save_scope_value_as = {
+					name = death_rattle
+					value = flag:pleading_screams
+				}
+			}
+			# Then, we go through possible relations, ordered by importance/rarity.
+			## has soulmate
+			else_if = {
+				limit = {
+					any_relation = {
+						type = soulmate
+						count >= 1
+						this != scope:sc_victor
+					}
+				}
+				random_relation = {
+					type = soulmate
+					save_scope_as = sc_loser_soulmate
+				}
+				save_scope_value_as = {
+					name = death_rattle
+					value = flag:soulmate
+				}
+			}
+			## has best_friend
+			else_if = {
+				limit = {
+					any_relation = {
+						type = best_friend
+						count >= 1
+						this != scope:sc_victor
+					}
+				}
+				random_relation = {
+					type = best_friend
+					save_scope_as = sc_loser_best_friend
+				}
+				save_scope_value_as = {
+					name = death_rattle
+					value = flag:best_friend
+				}
+			}
+			## killed_by_soulmate
+			else_if = {
+				limit = { has_relation_soulmate = scope:sc_victor }
+				save_scope_value_as = {
+					name = death_rattle
+					value = flag:killed_by_soulmate
+				}
+			}
+			## killed_by_best_friend
+			else_if = {
+				limit = { has_relation_best_friend = scope:sc_victor }
+				save_scope_value_as = {
+					name = death_rattle
+					value = flag:killed_by_best_friend
+				}
+			}
+			## killed_by_nemesis
+			else_if = {
+				limit = { has_relation_nemesis = scope:sc_victor }
+				save_scope_value_as = {
+					name = death_rattle
+					value = flag:killed_by_nemesis
+				}
+			}
+			## killed_by_close_or_extended_family
+			else_if = {
+				limit = {
+					any_close_or_extended_family_member = { this = scope:sc_victor }
+				}
+				save_scope_value_as = {
+					name = death_rattle
+					value = flag:killed_by_close_or_extended_family
+				}
+			}
+			## is sinner
+			else_if = {
+				limit = {
+					num_sinful_traits >= 3
+					piety_level <= 0
+				}
+				save_scope_value_as = {
+					name = death_rattle
+					value = flag:sinner
+				}
+			}
+			## is saint
+			else_if = {
+				limit = {
+					num_virtuous_traits >= 3
+					piety_level >= 5
+				}
+				save_scope_value_as = {
+					name = death_rattle
+					value = flag:saint
+				}
+			}
+			## is legend
+			else_if = {
+				limit = {
+					prestige_level >= 5
+					NOT = { has_trait = humble }
+				}
+				save_scope_value_as = {
+					name = death_rattle
+					value = flag:legend
+				}
+			}
+			## killed_by_rival
+			else_if = {
+				limit = { has_relation_rival = scope:sc_victor }
+				save_scope_value_as = {
+					name = death_rattle
+					value = flag:killed_by_rival
+				}
+			}
+			## killed_by_friend_or_lover
+			else_if = {
+				limit = {
+					OR = {
+						has_relation_friend = scope:sc_victor
+						has_relation_lover = scope:sc_victor
+					}
+				}
+				save_scope_value_as = {
+					name = death_rattle
+					value = flag:killed_by_friend_or_lover
+				}
+			}
+			## killed_by_spouse
+			else_if = {
+				limit = {
+					any_spouse = { this = scope:sc_victor }
+				}
+				save_scope_value_as = {
+					name = death_rattle
+					value = flag:killed_by_spouse
+				}
+			}
+			## killed_by_your_head_of_faith
+			else_if = {
+				limit = { faith.religious_head = scope:sc_victor }
+				save_scope_value_as = {
+					name = death_rattle
+					value = flag:killed_by_your_head_of_faith
+				}
+			}
+			## killed_by_another_head_of_faith
+			else_if = {
+				limit = {
+					faith.religious_head != scope:sc_victor
+					scope:sc_victor.faith.religious_head = scope:sc_victor
+				}
+				save_scope_value_as = {
+					name = death_rattle
+					value = flag:killed_by_another_head_of_faith
+				}
+			}
+			## killed_by_cultural_head
+			else_if = {
+				limit = { culture.culture_head = scope:sc_victor }
+				save_scope_value_as = {
+					name = death_rattle
+					value = flag:killed_by_cultural_head
+				}
+			}
+			## killed_by_house_head
+			else_if = {
+				limit = { house.house_head = scope:sc_victor }
+				save_scope_value_as = {
+					name = death_rattle
+					value = flag:killed_by_house_head
+				}
+			}
+			## killed_by_dynasty_head
+			else_if = {
+				limit = { dynasty.dynast = scope:sc_victor }
+				save_scope_value_as = {
+					name = death_rattle
+					value = flag:killed_by_dynasty_head
+				}
+			}
+			## believes in valhalla
+			else_if = {
+				limit = {
+					# Specific to Germanic pagans.
+					religion = religion:germanic_religion
+					# And they gotta be warlike.
+					OR = {
+						faith = {
+							OR = {
+								has_doctrine_parameter = conquest_cb_enabled
+								has_doctrine_parameter = invasion_cb_enabled
+								has_doctrine_parameter = great_holy_wars_active_if_reformed
+								has_doctrine_parameter = cheaper_holy_wars_active
+								has_doctrine_parameter = great_holy_wars_active
+							}
+						}
+						rite = {
+							OR = {
+								rite_has_parameter = warmonger
+								rite_has_parameter = clergy_can_fight
+							}
+						}
+					}
+				}
+				save_scope_value_as = {
+					name = death_rattle
+					value = flag:valhalla
+				}
+			}
+			# Otherwise, we default to the fallback.
+			## scream
+			else = {
+				save_scope_value_as = {
+					name = death_rattle
+					value = flag:scream
+				}
+			}
+		}
+	}
+	# Send out results events.
+	## We do this before death calculation so that the loser isn't too dead to be told that they've died (if they died).
+	scope:sc_loser = { trigger_event = single_combat.0031 }
+	scope:sc_victor = { trigger_event = single_combat.0041 }
+	# Setup for artifact.4080
+	scope:sc_victor = {
+		if = {
+			limit = {
+				any_character_artifact = {
+					is_equipped = yes
+					artifact_slot_type = primary_armament
+					NOT = { has_variable = artifact_duel_var }
+				}
+			}
+			random_character_artifact = {
+				limit = {
+					is_equipped = yes
+					artifact_slot_type = primary_armament
+					NOT = { has_variable = artifact_duel_var }
+				}
+				set_variable = {
+					name = artifact_duel_var
+					value = 1
+				}
+			}
+		}
+		else_if = {
+			limit = {
+				any_character_artifact = {
+					is_equipped = yes
+					artifact_slot_type = primary_armament
+					has_variable = artifact_duel_var
+				}
+			}
+			random_character_artifact = {
+				limit = {
+					is_equipped = yes
+					artifact_slot_type = primary_armament
+					has_variable = artifact_duel_var
+				}
+				change_variable = {
+					name = artifact_duel_var
+					add = 1
+				}
+			}
+		}
+		# Legend seed setup
+		if = {
+			limit = {
+				scope:sc_loser = {
+					OR = {
+						highest_held_title_tier >= tier_empire
+						any_held_title = { is_head_of_faith = yes }
+						mpo_has_greatest_of_khans_nickname_trigger = yes
+					}
+				}
+				has_dlc_feature = legends
+				NOT = { has_game_rule = historical_legends_only }
+				is_ruler = yes
+			}
+			create_legend_seed = {
+				type = heroic
+				quality = illustrious
+				chronicle = legendary_battle
+				properties = {
+					winner = scope:sc_victor
+					loser = scope:sc_loser
+					location = scope:sc_victor.location
+				}
+			}
+		}
+	}
+	# Sort glory allocation.
+	scope:sc_victor = {
+		if = {
+			limit = {
+				is_acclaimed = yes
+			}
+			# Glory is relative to the prowess difference between two characters. Beating someone equally matched or better is worth more.
+			## Massively outclassed.
+			if = {
+				limit = {
+					prowess_diff = {
+						target = scope:sc_loser
+						value <= -20
+					}
+				}
+				accolade = { add_glory = monumental_glory_gain }
+			}
+			## Majorly outclassed.
+			else_if = {
+				limit = {
+					prowess_diff = {
+						target = scope:sc_loser
+						value <= -15
+					}
+				}
+				accolade = { add_glory = massive_glory_gain }
+			}
+			## Somewhat outclassed.
+			else_if = {
+				limit = {
+					prowess_diff = {
+						target = scope:sc_loser
+						value <= -8
+					}
+				}
+				accolade = { add_glory = major_glory_gain }
+			}
+			## Slightly outclassed.
+			else_if = {
+				limit = {
+					prowess_diff = {
+						target = scope:sc_loser
+						value <= -4
+					}
+				}
+				accolade = { add_glory = medium_glory_gain }
+			}
+			## Evenly matched.
+			else_if = {
+				limit = {
+					prowess_diff = {
+						target = scope:sc_loser
+						value <= 0
+					}
+				}
+				accolade = { add_glory = minor_glory_gain }
+			}
+			## Slightly in your favour.
+			else_if = {
+				limit = {
+					prowess_diff = {
+						target = scope:sc_loser
+						value <= 4
+					}
+				}
+				accolade = { add_glory = minimal_glory_gain }
+			}
+			## Below this, things are too much in your favour and you're not earning glory, you're defending what you already have.
+			
+			#Beating your rival means additional glory gain
+			if = {
+				limit = {
+					has_relation_rival = scope:sc_loser
+				}
+				accolade = { add_glory = minor_glory_gain }
+			}
+		}
+	}
+	# Calculate wounds/death; we use an effect so that we can show it as a tooltip elsewhere.
+	## D20: other mods can switch this off for the loser with var:d20_skip_wounds.
+	if = {
+		limit = {
+			NOT = {
+				scope:sc_loser = { has_variable = d20_skip_wounds }
+			}
+		}
+		work_out_wounds_or_death_effect = yes
+	}
+	## D20: the results events still show the last rolls, so those variables linger for a while.
+	d20_clean_up_effect = yes
+	# Send the final output event & clean up.
+	remove_single_combat_info_effect = yes
+	scope:sc_defender = {
+		if = {
+			limit = { is_alive = yes }
+			remove_variable = engaged_in_single_combat
+		}
+	}
+	scope:sc_attacker = {
+		if = {
+			limit = { is_alive = yes }
+			remove_variable = engaged_in_single_combat
+		}
+	}
+	## We use the initiator if they're alive...
+	if = {
+		limit = {
+			scope:sc_initiator = { is_alive = yes }
+		}
+		scope:sc_initiator = { 
+			trigger_event = { saved_event_id = scope:follow_up_event }
+		}
+	}
+	## Or otherwise the other person.
+	### Doesn't hugely matter, technically, since the output event should be from a neutral scope, but if they're dead then the event won't fire and the chain silently invalidates.
+	else_if = {
+		limit = {
+			scope:sc_defender = { is_alive = yes }
+		}
+		scope:sc_defender = {
+			trigger_event = { saved_event_id = scope:follow_up_event }
+		}
+	}
+	else = {
+		scope:sc_attacker = {
+			trigger_event = { saved_event_id = scope:follow_up_event }
+		}
+	}
+}
+
+##################################################
+# EVENTS
+
+#	Start of the fight: set both fighters up, then open the move window.
+single_combat.0001 = {
+	id_override_priority = 20
+	hidden = yes
+
+	immediate = {
+		if = {
+			limit = {
+				this = scope:sc_defender
+				scope:sc_defender.var:current_round = 1
+			}
+			scope:sc_attacker = {
+				d20_set_up_fighter_effect = { FOE = scope:sc_defender }
+			}
+			scope:sc_defender = {
+				d20_set_up_fighter_effect = { FOE = scope:sc_attacker }
+			}
+			d20_fire_hook_effect = { HOOK = d20_on_setup }
+		}
+		trigger_event = single_combat.7001
+	}
+}
+
+#	Pick a move.
+single_combat.7001 = {
+	type = character_event
+	window = d20_duel_event
+	title = {
+		first_valid = {
+			triggered_desc = {
+				trigger = { this = scope:sc_defender }
+				desc = single_combat.0001.t
+			}
+			triggered_desc = {
+				trigger = { this = scope:sc_attacker }
+				desc = single_combat.0011.t
+			}
+		}
+	}
+	desc = {
+		triggered_desc = {
+			trigger = {
+				this = scope:sc_defender
+				scope:sc_defender.var:current_round = 1
+			}
+			desc = single_combat.0001.desc.sc_defender.intro
+		}
+		triggered_desc = {
+			trigger = {
+				this = scope:sc_attacker
+				scope:sc_defender.var:current_round = 1
+			}
+			desc = single_combat.0001.desc.sc_attacker.intro
+		}
+		triggered_desc = {
+			trigger = {
+				scope:sc_defender.var:current_round = 1
+				duel_will_end_in_opponent_death_trigger = no
+			}
+			desc = single_combat.0001.desc.capstone.intro.first_blood
+		}
+		triggered_desc = {
+			trigger = {
+				scope:sc_defender.var:current_round = 1
+				duel_will_end_in_opponent_death_trigger = yes
+			}
+			desc = single_combat.0001.desc.capstone.intro.deadly
+		}
+		triggered_desc = {
+			trigger = {
+				this = scope:sc_attacker
+				scope:sc_defender.var:current_round = 1
+			}
+			desc = single_combat.0001.desc.sc_attacker.intro.epilogue
+		}
+		# The rolls of the last round.
+		triggered_desc = {
+			trigger = {
+				scope:sc_defender.var:current_round > 1
+				has_variable = d20_result
+				scope:my_foe = { has_variable = d20_result }
+			}
+			desc = {
+				desc = d20_single_combat.desc.last_round
+				first_valid = {
+					triggered_desc = {
+						trigger = { var:d20_result = flag:crocodile }
+						desc = d20_single_combat.desc.me.crocodile
+					}
+					triggered_desc = {
+						trigger = { var:d20_result = flag:devastating }
+						desc = d20_single_combat.desc.me.devastating
+					}
+					triggered_desc = {
+						trigger = { var:d20_result = flag:strong }
+						desc = d20_single_combat.desc.me.strong
+					}
+					triggered_desc = {
+						trigger = { var:d20_result = flag:hit }
+						desc = d20_single_combat.desc.me.hit
+					}
+					triggered_desc = {
+						trigger = { var:d20_result = flag:miss }
+						desc = d20_single_combat.desc.me.miss
+					}
+					triggered_desc = {
+						trigger = { var:d20_result = flag:fumble }
+						desc = d20_single_combat.desc.me.fumble
+					}
+				}
+				first_valid = {
+					triggered_desc = {
+						trigger = { scope:my_foe.var:d20_result = flag:crocodile }
+						desc = d20_single_combat.desc.foe.crocodile
+					}
+					triggered_desc = {
+						trigger = { scope:my_foe.var:d20_result = flag:devastating }
+						desc = d20_single_combat.desc.foe.devastating
+					}
+					triggered_desc = {
+						trigger = { scope:my_foe.var:d20_result = flag:strong }
+						desc = d20_single_combat.desc.foe.strong
+					}
+					triggered_desc = {
+						trigger = { scope:my_foe.var:d20_result = flag:hit }
+						desc = d20_single_combat.desc.foe.hit
+					}
+					triggered_desc = {
+						trigger = { scope:my_foe.var:d20_result = flag:miss }
+						desc = d20_single_combat.desc.foe.miss
+					}
+					triggered_desc = {
+						trigger = { scope:my_foe.var:d20_result = flag:fumble }
+						desc = d20_single_combat.desc.foe.fumble
+					}
+				}
+			}
+		}
+		desc = d20_single_combat.desc.status
+		triggered_desc = {
+			trigger = { has_variable = d20_last_move }
+			desc = {
+				first_valid = {
+					triggered_desc = {
+						trigger = {
+							var:d20_last_move = flag:wait_and_hope
+							duel_will_end_in_my_death_trigger = yes
+							NOT = { has_trait = brave }
+						}
+						desc = single_combat.0001.desc.my_feedback.wait_and_hope.will_die
+					}
+					triggered_desc = {
+						trigger = {
+							var:d20_last_move = flag:wait_and_hope
+							OR = {
+								duel_will_end_in_my_death_trigger = no
+								has_trait = brave
+							}
+						}
+						desc = single_combat.0001.desc.my_feedback.wait_and_hope.will_live
+					}
+					triggered_desc = {
+						trigger = { var:d20_last_move = flag:unsure_attack }
+						desc = single_combat.0001.desc.my_feedback.unsure_attack
+					}
+					triggered_desc = {
+						trigger = { var:d20_last_move = flag:enthusiastic_onslaught }
+						desc = single_combat.0001.desc.my_feedback.enthusiastic_onslaught
+					}
+					triggered_desc = {
+						trigger = { var:d20_last_move = flag:hail_mary }
+						desc = single_combat.0001.desc.my_feedback.hail_mary
+					}
+					triggered_desc = {
+						trigger = { var:d20_last_move = flag:pocket_sand }
+						desc = single_combat.0001.desc.my_feedback.pocket_sand
+					}
+					triggered_desc = {
+						trigger = { var:d20_last_move = flag:nut_em }
+						desc = single_combat.0001.desc.my_feedback.nut_em
+					}
+					triggered_desc = {
+						trigger = { var:d20_last_move = flag:guard }
+						desc = single_combat.0001.desc.my_feedback.guard
+					}
+					triggered_desc = {
+						trigger = { var:d20_last_move = flag:probing_attack }
+						desc = single_combat.0001.desc.my_feedback.probing_attack
+					}
+					triggered_desc = {
+						trigger = { var:d20_last_move = flag:onslaught }
+						desc = single_combat.0001.desc.my_feedback.onslaught
+					}
+					triggered_desc = {
+						trigger = { var:d20_last_move = flag:surprise_attack }
+						desc = single_combat.0001.desc.my_feedback.surprise_attack
+					}
+					triggered_desc = {
+						trigger = { var:d20_last_move = flag:taunt }
+						desc = single_combat.0001.desc.my_feedback.taunt
+					}
+					triggered_desc = {
+						trigger = { var:d20_last_move = flag:put_the_boot_in }
+						desc = single_combat.0001.desc.my_feedback.put_the_boot_in
+					}
+					triggered_desc = {
+						trigger = { var:d20_last_move = flag:strict_guard }
+						desc = single_combat.0001.desc.my_feedback.strict_guard
+					}
+					triggered_desc = {
+						trigger = { var:d20_last_move = flag:confident_attack }
+						desc = single_combat.0001.desc.my_feedback.confident_attack
+					}
+					triggered_desc = {
+						trigger = { var:d20_last_move = flag:expert_onslaught }
+						desc = single_combat.0001.desc.my_feedback.expert_onslaught
+					}
+					triggered_desc = {
+						trigger = { var:d20_last_move = flag:attempt_disarm }
+						desc = single_combat.0001.desc.my_feedback.attempt_disarm
+					}
+					triggered_desc = {
+						trigger = { var:d20_last_move = flag:lightning_assault }
+						desc = single_combat.0001.desc.my_feedback.lightning_assault
+					}
+					triggered_desc = {
+						trigger = { var:d20_last_move = flag:tire_opponent }
+						desc = single_combat.0001.desc.my_feedback.tire_opponent
+					}
+					triggered_desc = {
+						trigger = { var:d20_last_move = flag:reason_you_suck_speech }
+						desc = single_combat.0001.desc.my_feedback.reason_you_suck_speech
+					}
+					triggered_desc = {
+						trigger = { var:d20_last_move = flag:technique_from_legend }
+						desc = single_combat.0001.desc.my_feedback.technique_from_legend
+					}
+					triggered_desc = {
+						trigger = { var:d20_last_move = flag:like_a_viper }
+						desc = single_combat.0001.desc.my_feedback.like_a_viper
+					}
+					triggered_desc = {
+						trigger = { var:d20_last_move = flag:pocket_silver }
+						desc = single_combat.0001.desc.my_feedback.pocket_silver
+					}
+					triggered_desc = {
+						trigger = { var:d20_last_move = flag:martial_voice }
+						desc = single_combat.0001.desc.my_feedback.martial_voice
+					}
+					triggered_desc = {
+						trigger = { var:d20_last_move = flag:mocking_boast }
+						desc = single_combat.0001.desc.my_feedback.mocking_boast
+					}
+					triggered_desc = {
+						trigger = { var:d20_last_move = flag:is_that_a_crocodile }
+						desc = single_combat.0001.desc.my_feedback.is_that_a_crocodile
+					}
+					triggered_desc = {
+						trigger = { var:d20_last_move = flag:desert_warrior }
+						desc = single_combat.0001.desc.my_feedback.desert_warrior
+					}
+					triggered_desc = {
+						trigger = { var:d20_last_move = flag:jungle_stalker }
+						desc = single_combat.0001.desc.my_feedback.jungle_stalker
+					}
+					triggered_desc = {
+						trigger = { var:d20_last_move = flag:open_terrain_expert }
+						desc = single_combat.0001.desc.my_feedback.open_terrain_expert
+					}
+					triggered_desc = {
+						trigger = {
+							var:d20_last_move = flag:rough_terrain_expert
+							scope:sc_defender.location = { rocky_locale_trigger = yes }
+						}
+						desc = single_combat.0001.desc.my_feedback.rough_terrain_expert.rocky
+					}
+					triggered_desc = {
+						trigger = {
+							var:d20_last_move = flag:rough_terrain_expert
+							scope:sc_defender.location = { terrain = wetlands }
+						}
+						desc = single_combat.0001.desc.my_feedback.rough_terrain_expert.boggy
+					}
+					triggered_desc = {
+						trigger = { var:d20_last_move = flag:forest_fighter }
+						desc = single_combat.0001.desc.my_feedback.forest_fighter
+					}
+					triggered_desc = {
+						trigger = { var:d20_last_move = flag:raaargh }
+						desc = single_combat.0001.desc.my_feedback.raaargh
+					}
+					triggered_desc = {
+						trigger = { var:d20_last_move = flag:hard_grit }
+						desc = single_combat.0001.desc.my_feedback.hard_grit
+					}
+					triggered_desc = {
+						trigger = { var:d20_last_move = flag:feint_and_stab }
+						desc = single_combat.0001.desc.my_feedback.feint_and_stab
+					}
+					triggered_desc = {
+						trigger = { var:d20_last_move = flag:butchery }
+						desc = single_combat.0001.desc.my_feedback.butchery
+					}
+					triggered_desc = {
+						trigger = { var:d20_last_move = flag:stoic_veteran }
+						desc = single_combat.0001.desc.my_feedback.stoic_veteran
+					}
+					triggered_desc = {
+						trigger = { var:d20_last_move = flag:blade_dance }
+						desc = single_combat.0001.desc.my_feedback.blade_dance
+					}
+					triggered_desc = {
+						trigger = { var:d20_last_move = flag:wrath_of_highgod }
+						desc = single_combat.0001.desc.my_feedback.wrath_of_highgod
+					}
+					triggered_desc = {
+						trigger = { var:d20_last_move = flag:hurt_me_better }
+						desc = single_combat.0001.desc.my_feedback.hurt_me_better
+					}
+					triggered_desc = {
+						trigger = { var:d20_last_move = flag:special_fallback }
+						desc = single_combat.0001.desc.my_feedback.special_fallback
+					}
+					triggered_desc = {
+						trigger = { var:d20_last_move = flag:something_to_hide }
+						desc = single_combat.0001.desc.my_feedback.something_to_hide
+					}
+				}
+			}
+		}
+		triggered_desc = {
+			trigger = { scope:my_foe = { has_variable = d20_last_move } }
+			desc = {
+				first_valid = {
+					triggered_desc = {
+						trigger = { scope:my_foe.var:d20_last_move = flag:wait_and_hope }
+						desc = single_combat.0001.desc.opponent_response.wait_and_hope
+					}
+					triggered_desc = {
+						trigger = { scope:my_foe.var:d20_last_move = flag:unsure_attack }
+						desc = single_combat.0001.desc.opponent_response.unsure_attack
+					}
+					triggered_desc = {
+						trigger = {
+							scope:my_foe.var:d20_last_move = flag:enthusiastic_onslaught
+							scope:sc_attacker = { house_not_allowed_to_yell_motto_trigger = yes }
+						}
+						desc = single_combat.0001.desc.opponent_response.enthusiastic_onslaught.banned_house
+					}
+					triggered_desc = {
+						trigger = {
+							scope:my_foe.var:d20_last_move = flag:enthusiastic_onslaught
+							scope:sc_attacker.house = scope:sc_defender.house
+						}
+						desc = single_combat.0001.desc.opponent_response.enthusiastic_onslaught.own_house
+					}
+					triggered_desc = {
+						trigger = {
+							scope:my_foe.var:d20_last_move = flag:enthusiastic_onslaught
+						}
+						desc = single_combat.0001.desc.opponent_response.enthusiastic_onslaught.motto
+					}
+					triggered_desc = {
+						trigger = { scope:my_foe.var:d20_last_move = flag:hail_mary }
+						desc = single_combat.0001.desc.opponent_response.hail_mary
+					}
+					triggered_desc = {
+						trigger = { scope:my_foe.var:d20_last_move = flag:pocket_sand }
+						desc = single_combat.0001.desc.opponent_response.pocket_sand
+					}
+					triggered_desc = {
+						trigger = { scope:my_foe.var:d20_last_move = flag:nut_em }
+						desc = single_combat.0001.desc.opponent_response.nut_em
+					}
+					triggered_desc = {
+						trigger = { scope:my_foe.var:d20_last_move = flag:guard }
+						desc = single_combat.0001.desc.opponent_response.guard
+					}
+					triggered_desc = {
+						trigger = { scope:my_foe.var:d20_last_move = flag:probing_attack }
+						desc = single_combat.0001.desc.opponent_response.probing_attack
+					}
+					triggered_desc = {
+						trigger = { scope:my_foe.var:d20_last_move = flag:onslaught }
+						desc = single_combat.0001.desc.opponent_response.onslaught
+					}
+					triggered_desc = {
+						trigger = { scope:my_foe.var:d20_last_move = flag:surprise_attack }
+						desc = single_combat.0001.desc.opponent_response.surprise_attack
+					}
+					triggered_desc = {
+						trigger = { scope:my_foe.var:d20_last_move = flag:taunt }
+						desc = single_combat.0001.desc.opponent_response.taunt
+					}
+					triggered_desc = {
+						trigger = { scope:my_foe.var:d20_last_move = flag:put_the_boot_in }
+						desc = single_combat.0001.desc.opponent_response.put_the_boot_in
+					}
+					triggered_desc = {
+						trigger = { scope:my_foe.var:d20_last_move = flag:strict_guard }
+						desc = single_combat.0001.desc.opponent_response.strict_guard
+					}
+					triggered_desc = {
+						trigger = { scope:my_foe.var:d20_last_move = flag:confident_attack }
+						desc = single_combat.0001.desc.opponent_response.confident_attack
+					}
+					triggered_desc = {
+						trigger = { scope:my_foe.var:d20_last_move = flag:expert_onslaught }
+						desc = single_combat.0001.desc.opponent_response.expert_onslaught
+					}
+					triggered_desc = {
+						trigger = { scope:my_foe.var:d20_last_move = flag:attempt_disarm }
+						desc = single_combat.0001.desc.opponent_response.attempt_disarm
+					}
+					triggered_desc = {
+						trigger = { scope:my_foe.var:d20_last_move = flag:lightning_assault }
+						desc = single_combat.0001.desc.opponent_response.lightning_assault
+					}
+					triggered_desc = {
+						trigger = { scope:my_foe.var:d20_last_move = flag:tire_opponent }
+						desc = single_combat.0001.desc.opponent_response.tire_opponent
+					}
+					triggered_desc = {
+						trigger = { scope:my_foe.var:d20_last_move = flag:reason_you_suck_speech }
+						desc = single_combat.0001.desc.opponent_response.reason_you_suck_speech
+					}
+					triggered_desc = {
+						trigger = { scope:my_foe.var:d20_last_move = flag:technique_from_legend }
+						desc = single_combat.0001.desc.opponent_response.technique_from_legend
+					}
+					triggered_desc = {
+						trigger = { scope:my_foe.var:d20_last_move = flag:like_a_viper }
+						desc = single_combat.0001.desc.opponent_response.like_a_viper
+					}
+					triggered_desc = {
+						trigger = { scope:my_foe.var:d20_last_move = flag:pocket_silver }
+						desc = single_combat.0001.desc.opponent_response.pocket_silver
+					}
+					triggered_desc = {
+						trigger = { scope:my_foe.var:d20_last_move = flag:martial_voice }
+						desc = single_combat.0001.desc.opponent_response.martial_voice
+					}
+					triggered_desc = {
+						trigger = { scope:my_foe.var:d20_last_move = flag:mocking_boast }
+						desc = single_combat.0001.desc.opponent_response.mocking_boast
+					}
+					triggered_desc = {
+						trigger = { scope:my_foe.var:d20_last_move = flag:is_that_a_crocodile }
+						desc = single_combat.0001.desc.opponent_response.is_that_a_crocodile
+					}
+					triggered_desc = {
+						trigger = { scope:my_foe.var:d20_last_move = flag:desert_warrior }
+						desc = single_combat.0001.desc.opponent_response.desert_warrior
+					}
+					triggered_desc = {
+						trigger = { scope:my_foe.var:d20_last_move = flag:jungle_stalker }
+						desc = single_combat.0001.desc.opponent_response.jungle_stalker
+					}
+					triggered_desc = {
+						trigger = { scope:my_foe.var:d20_last_move = flag:open_terrain_expert }
+						desc = single_combat.0001.desc.opponent_response.open_terrain_expert
+					}
+					triggered_desc = {
+						trigger = {
+							scope:my_foe.var:d20_last_move = flag:rough_terrain_expert
+							scope:sc_defender.location = { rocky_locale_trigger = yes }
+						}
+						desc = single_combat.0001.desc.opponent_response.rough_terrain_expert.rocky
+					}
+					triggered_desc = {
+						trigger = {
+							scope:my_foe.var:d20_last_move = flag:rough_terrain_expert
+							scope:sc_defender.location = { terrain = wetlands }
+						}
+						desc = single_combat.0001.desc.opponent_response.rough_terrain_expert.boggy
+					}
+					triggered_desc = {
+						trigger = { scope:my_foe.var:d20_last_move = flag:forest_fighter }
+						desc = single_combat.0001.desc.opponent_response.forest_fighter
+					}
+					triggered_desc = {
+						trigger = { scope:my_foe.var:d20_last_move = flag:raaargh }
+						desc = single_combat.0001.desc.opponent_response.raaargh
+					}
+					triggered_desc = {
+						trigger = { scope:my_foe.var:d20_last_move = flag:hard_grit }
+						desc = single_combat.0001.desc.opponent_response.hard_grit
+					}
+					triggered_desc = {
+						trigger = { scope:my_foe.var:d20_last_move = flag:feint_and_stab }
+						desc = single_combat.0001.desc.opponent_response.feint_and_stab
+					}
+					triggered_desc = {
+						trigger = { scope:my_foe.var:d20_last_move = flag:butchery }
+						desc = single_combat.0001.desc.opponent_response.butchery
+					}
+					triggered_desc = {
+						trigger = { scope:my_foe.var:d20_last_move = flag:stoic_veteran }
+						desc = single_combat.0001.desc.opponent_response.stoic_veteran
+					}
+					triggered_desc = {
+						trigger = { scope:my_foe.var:d20_last_move = flag:blade_dance }
+						desc = single_combat.0001.desc.opponent_response.blade_dance
+					}
+					triggered_desc = {
+						trigger = { scope:my_foe.var:d20_last_move = flag:wrath_of_highgod }
+						desc = single_combat.0001.desc.opponent_response.wrath_of_highgod
+					}
+					triggered_desc = {
+						trigger = { scope:my_foe.var:d20_last_move = flag:hurt_me_better }
+						desc = single_combat.0001.desc.opponent_response.hurt_me_better
+					}
+					triggered_desc = {
+						trigger = { scope:my_foe.var:d20_last_move = flag:special_fallback }
+						desc = single_combat.0001.desc.opponent_response.special_fallback
+					}
+					triggered_desc = {
+						trigger = { scope:my_foe.var:d20_last_move = flag:something_to_hide }
+						desc = single_combat.0001.desc.opponent_response.something_to_hide
+					}
+				}
+			}
+		}
+	}
+	theme = martial
+	left_portrait = {
+		character = scope:myself
+		triggered_animation = {
+			trigger = {
+				portrait_should_wield_sword_trigger = yes
+				culture = { has_cultural_pillar = heritage_japonic }
+			}
+			animation = chudan_no_kamae
+		}
+		triggered_animation = {
+			trigger = { always = yes }
+			scripted_animation = duel_wield_weapon
+		}
+	}
+	right_portrait = {
+		character = scope:my_foe
+		scripted_animation = duel_wield_weapon
+	}
+	artifact = {
+		target = scope:myself.var:signature_weapon_scope
+		position = lower_left_portrait
+		trigger = { exists = scope:myself.var:signature_weapon_scope }
+	}
+	artifact = {
+		target = scope:my_foe.var:signature_weapon_scope
+		position = lower_right_portrait
+		trigger = { exists = scope:my_foe.var:signature_weapon_scope }
+	}
+	override_background = {
+		trigger = { scope:locale = flag:terrain_scope }
+		reference = terrain_scope
+	}
+	override_background = {
+		trigger = { scope:locale = flag:battlefield }
+		reference = battlefield
+	}
+	override_background = {
+		trigger = { scope:locale = flag:alley_night }
+		reference = alley_night
+	}
+	override_background = {
+		trigger = { scope:locale = flag:alley_day }
+		reference = alley_day
+	}
+	override_background = {
+		trigger = { scope:locale = flag:temple }
+		reference = temple
+	}
+	override_background = {
+		trigger = { scope:locale = flag:corridor_night }
+		reference = corridor_night
+	}
+	override_background = {
+		trigger = { scope:locale = flag:corridor_day }
+		reference = corridor_day
+	}
+	override_background = {
+		trigger = { scope:locale = flag:courtyard }
+		reference = courtyard
+	}
+	override_background = {
+		trigger = { scope:locale = flag:dungeon }
+		reference = dungeon
+	}
+	override_background = {
+		trigger = { scope:locale = flag:docks }
+		reference = docks
+	}
+	override_background = {
+		trigger = { scope:locale = flag:feast }
+		reference = feast
+	}
+	override_background = {
+		trigger = { scope:locale = flag:market }
+		reference = market
+	}
+	override_background = {
+		trigger = { scope:locale = flag:tavern }
+		reference = tavern
+	}
+	override_background = {
+		trigger = { scope:locale = flag:throne_room }
+		reference = throne_room
+	}
+	override_background = {
+		trigger = { scope:locale = flag:army_camp }
+		reference = army_camp
+	}
+	override_background = {
+		trigger = { scope:locale = flag:ep2_travel_bridge }
+		reference = ep2_travel_bridge
+	}
+
+	immediate = {
+		play_music_cue = "mx_cue_combat_stinger"
+		# Set up portraits for this event, putting the current actor always on the left.
+		if = {
+			limit = { this = scope:sc_defender }
+			scope:sc_defender = { save_scope_as = myself }
+			scope:sc_attacker = { save_scope_as = my_foe }
+		}
+		else = {
+			scope:sc_attacker = { save_scope_as = myself }
+			scope:sc_defender = { save_scope_as = my_foe }
+		}
+		# Let the AI judge its moves.
+		if = {
+			limit = { is_ai = yes }
+			d20_rate_move_effect = { MOVE = hard_grit SELF = d20_hard_grit_edge FOE = 0 FOE_AC = 0 }
+			d20_rate_move_effect = { MOVE = desert_warrior SELF = d20_desert_warrior_edge FOE = 0 FOE_AC = 0 }
+			d20_rate_move_effect = { MOVE = jungle_stalker SELF = d20_jungle_stalker_edge FOE = 0 FOE_AC = 0 }
+			d20_rate_move_effect = { MOVE = open_terrain_expert SELF = d20_open_terrain_expert_edge FOE = 0 FOE_AC = 0 }
+			d20_rate_move_effect = { MOVE = rough_terrain_expert SELF = d20_rough_terrain_expert_edge FOE = 0 FOE_AC = 0 }
+			d20_rate_move_effect = { MOVE = forest_fighter SELF = d20_forest_fighter_edge FOE = 0 FOE_AC = 0 }
+			d20_rate_move_effect = { MOVE = raaargh SELF = 0 FOE = 0 FOE_AC = 0 }
+			d20_rate_move_effect = { MOVE = hurt_me_better SELF = d20_hurt_me_better_edge FOE = 0 FOE_AC = 0 }
+			d20_rate_move_effect = { MOVE = blade_dance SELF = 0 FOE = 0 FOE_AC = 0 }
+			d20_rate_move_effect = { MOVE = technique_from_legend SELF = 0 FOE = 0 FOE_AC = 0 }
+			d20_rate_move_effect = { MOVE = stoic_veteran SELF = 0 FOE = 0 FOE_AC = 0 }
+			d20_rate_move_effect = { MOVE = pocket_silver SELF = 0 FOE = 0 FOE_AC = 0 }
+			d20_rate_move_effect = { MOVE = martial_voice SELF = 0 FOE = d20_martial_voice_foe_edge FOE_AC = 0 }
+			d20_rate_move_effect = { MOVE = butchery SELF = 0 FOE = 0 FOE_AC = 0 }
+			d20_rate_move_effect = { MOVE = like_a_viper SELF = 0 FOE = 0 FOE_AC = d20_like_a_viper_foe_ac }
+			d20_rate_move_effect = { MOVE = mocking_boast SELF = 0 FOE = d20_mocking_boast_foe_edge FOE_AC = 0 }
+			d20_rate_move_effect = { MOVE = something_to_hide SELF = 0 FOE = d20_something_to_hide_foe_edge FOE_AC = 0 }
+			d20_rate_move_effect = { MOVE = feint_and_stab SELF = 0 FOE = 0 FOE_AC = 0 }
+			d20_rate_move_effect = { MOVE = wrath_of_highgod SELF = 0 FOE = 0 FOE_AC = 0 }
+			d20_rate_move_effect = { MOVE = reason_you_suck_speech SELF = 0 FOE = 0 FOE_AC = 0 }
+			d20_rate_move_effect = { MOVE = special_fallback SELF = 0 FOE = 0 FOE_AC = 0 }
+			d20_rate_move_effect = { MOVE = strict_guard SELF = 0 FOE = 0 FOE_AC = 0 }
+			d20_rate_move_effect = { MOVE = guard SELF = 0 FOE = 0 FOE_AC = 0 }
+			d20_rate_move_effect = { MOVE = wait_and_hope SELF = 0 FOE = 0 FOE_AC = 0 }
+			d20_rate_move_effect = { MOVE = confident_attack SELF = 0 FOE = 0 FOE_AC = 0 }
+			d20_rate_move_effect = { MOVE = probing_attack SELF = 0 FOE = 0 FOE_AC = 0 }
+			d20_rate_move_effect = { MOVE = surprise_attack SELF = 0 FOE = 0 FOE_AC = 0 }
+			d20_rate_move_effect = { MOVE = tire_opponent SELF = 0 FOE = 0 FOE_AC = 0 }
+			d20_rate_move_effect = { MOVE = unsure_attack SELF = 0 FOE = 0 FOE_AC = 0 }
+			d20_rate_move_effect = { MOVE = taunt SELF = 0 FOE = 0 FOE_AC = 0 }
+			d20_rate_move_effect = { MOVE = expert_onslaught SELF = 0 FOE = 0 FOE_AC = 0 }
+			d20_rate_move_effect = { MOVE = onslaught SELF = 0 FOE = 0 FOE_AC = 0 }
+			d20_rate_move_effect = { MOVE = enthusiastic_onslaught SELF = 0 FOE = 0 FOE_AC = 0 }
+			d20_rate_move_effect = { MOVE = pocket_sand SELF = 0 FOE = d20_pocket_sand_foe_edge FOE_AC = 0 }
+			d20_rate_move_effect = { MOVE = nut_em SELF = 0 FOE = 0 FOE_AC = 0 }
+			d20_rate_move_effect = { MOVE = lightning_assault SELF = 0 FOE = 0 FOE_AC = 0 }
+			d20_rate_move_effect = { MOVE = hail_mary SELF = 0 FOE = 0 FOE_AC = 0 }
+			d20_rate_move_effect = { MOVE = put_the_boot_in SELF = 0 FOE = 0 FOE_AC = 0 }
+			d20_rate_move_effect = { MOVE = attempt_disarm SELF = 0 FOE = d20_attempt_disarm_foe_edge FOE_AC = 0 }
+		}
+	}
+
+	##################################################
+	# Special moves come first, then the standard ones.
+
+	# Hard Grit
+	option = {
+		name = d20_single_combat.move.hard_grit
+		flavor = single_combat.0001.hard_grit
+		trigger = {
+			has_trait = shieldmaiden
+			custom_tooltip = {
+				text = d20_single_combat.tt.not_enough_points
+				var:d20_points >= d20_hard_grit_cost
+			}
+		}
+		show_as_unavailable = {
+			has_trait = shieldmaiden
+		}
+		trait = shieldmaiden
+		custom_tooltip = single_combat.0001.tt.hard_grit
+		show_as_tooltip = { d20_move_hard_grit_effect = yes }
+		# Only apply the move if scope:my_foe is still around to suffer the effects.
+		if = {
+			limit = {
+				scope:my_foe = { is_alive = yes }
+			}
+			hidden_effect = { d20_move_hard_grit_effect = yes }
+		}
+		ai_chance = {
+			base = 0
+			modifier = {
+				add = local_var:d20_ai_hard_grit
+				always = yes
+			}
+			sce_preferred_shrewd_fighter_scripted_modifier = yes
+		}
+	}
+
+	# Master of Terrain
+	option = {
+		name = d20_single_combat.move.desert_warrior
+		flavor = single_combat.0001.desert_warrior
+		trigger = {
+			has_trait = desert_warrior
+			scope:locale = flag:terrain_scope
+			NAND = {
+				scope:sc_attacker = { has_trait = desert_warrior }
+				scope:sc_defender = { has_trait = desert_warrior }
+			}
+			scope:sc_defender.location = {
+				OR = {
+					terrain = desert
+					terrain = drylands
+					terrain = oasis
+				}
+			}
+			custom_tooltip = {
+				text = d20_single_combat.tt.not_enough_points
+				var:d20_points >= d20_desert_warrior_cost
+			}
+		}
+		show_as_unavailable = {
+			has_trait = desert_warrior
+			scope:locale = flag:terrain_scope
+			NAND = {
+				scope:sc_attacker = { has_trait = desert_warrior }
+				scope:sc_defender = { has_trait = desert_warrior }
+			}
+			scope:sc_defender.location = {
+				OR = {
+					terrain = desert
+					terrain = drylands
+					terrain = oasis
+				}
+			}
+		}
+		trait = desert_warrior
+		custom_tooltip = single_combat.0001.tt.desert_warrior
+		show_as_tooltip = { d20_move_desert_warrior_effect = yes }
+		# Only apply the move if scope:my_foe is still around to suffer the effects.
+		if = {
+			limit = {
+				scope:my_foe = { is_alive = yes }
+			}
+			hidden_effect = { d20_move_desert_warrior_effect = yes }
+		}
+		stress_and_fulfillment_impact = {
+			diligent = miniscule_stress_impact_loss
+			calm = miniscule_stress_impact_loss
+			lazy = miniscule_stress_impact_gain
+			wrathful = miniscule_stress_impact_gain
+		}
+		ai_chance = {
+			base = 0
+			modifier = {
+				add = local_var:d20_ai_desert_warrior
+				always = yes
+			}
+			sce_shrewd_fighter_scripted_modifier = yes
+		}
+	}
+
+	# Master of Terrain
+	option = {
+		name = d20_single_combat.move.jungle_stalker
+		flavor = single_combat.0001.jungle_stalker
+		trigger = {
+			has_trait = jungle_stalker
+			scope:locale = flag:terrain_scope
+			NAND = {
+				scope:sc_attacker = { has_trait = jungle_stalker }
+				scope:sc_defender = { has_trait = jungle_stalker }
+			}
+			scope:sc_defender.location = {
+				terrain = jungle
+			}
+			custom_tooltip = {
+				text = d20_single_combat.tt.not_enough_points
+				var:d20_points >= d20_jungle_stalker_cost
+			}
+		}
+		show_as_unavailable = {
+			has_trait = jungle_stalker
+			scope:locale = flag:terrain_scope
+			NAND = {
+				scope:sc_attacker = { has_trait = jungle_stalker }
+				scope:sc_defender = { has_trait = jungle_stalker }
+			}
+			scope:sc_defender.location = {
+				terrain = jungle
+			}
+		}
+		trait = jungle_stalker
+		custom_tooltip = single_combat.0001.tt.jungle_stalker
+		show_as_tooltip = { d20_move_jungle_stalker_effect = yes }
+		# Only apply the move if scope:my_foe is still around to suffer the effects.
+		if = {
+			limit = {
+				scope:my_foe = { is_alive = yes }
+			}
+			hidden_effect = { d20_move_jungle_stalker_effect = yes }
+		}
+		stress_and_fulfillment_impact = {
+			diligent = miniscule_stress_impact_loss
+			calm = miniscule_stress_impact_loss
+			lazy = miniscule_stress_impact_gain
+			wrathful = miniscule_stress_impact_gain
+		}
+		ai_chance = {
+			base = 0
+			modifier = {
+				add = local_var:d20_ai_jungle_stalker
+				always = yes
+			}
+			sce_shrewd_fighter_scripted_modifier = yes
+		}
+	}
+
+	# Master of Terrain
+	option = {
+		name = d20_single_combat.move.open_terrain_expert
+		flavor = single_combat.0001.open_terrain_expert
+		trigger = {
+			has_trait = open_terrain_expert
+			scope:locale = flag:terrain_scope
+			NAND = {
+				scope:sc_attacker = { has_trait = open_terrain_expert }
+				scope:sc_defender = { has_trait = open_terrain_expert }
+			}
+			scope:sc_defender.location = {
+				OR = {
+					terrain = farmlands
+					terrain = plains
+					terrain = steppe
+				}
+			}
+			custom_tooltip = {
+				text = d20_single_combat.tt.not_enough_points
+				var:d20_points >= d20_open_terrain_expert_cost
+			}
+		}
+		show_as_unavailable = {
+			has_trait = open_terrain_expert
+			scope:locale = flag:terrain_scope
+			NAND = {
+				scope:sc_attacker = { has_trait = open_terrain_expert }
+				scope:sc_defender = { has_trait = open_terrain_expert }
+			}
+			scope:sc_defender.location = {
+				OR = {
+					terrain = farmlands
+					terrain = plains
+					terrain = steppe
+				}
+			}
+		}
+		trait = open_terrain_expert
+		custom_tooltip = single_combat.0001.tt.open_terrain_expert
+		show_as_tooltip = { d20_move_open_terrain_expert_effect = yes }
+		# Only apply the move if scope:my_foe is still around to suffer the effects.
+		if = {
+			limit = {
+				scope:my_foe = { is_alive = yes }
+			}
+			hidden_effect = { d20_move_open_terrain_expert_effect = yes }
+		}
+		stress_and_fulfillment_impact = {
+			diligent = miniscule_stress_impact_loss
+			calm = miniscule_stress_impact_loss
+			lazy = miniscule_stress_impact_gain
+			wrathful = miniscule_stress_impact_gain
+		}
+		ai_chance = {
+			base = 0
+			modifier = {
+				add = local_var:d20_ai_open_terrain_expert
+				always = yes
+			}
+			sce_shrewd_fighter_scripted_modifier = yes
+		}
+	}
+
+	# Master of Terrain
+	option = {
+		name = d20_single_combat.move.rough_terrain_expert
+		flavor = single_combat.0001.rough_terrain_expert
+		trigger = {
+			has_trait = rough_terrain_expert
+			scope:locale = flag:terrain_scope
+			NAND = {
+				scope:sc_attacker = { has_trait = rough_terrain_expert }
+				scope:sc_defender = { has_trait = rough_terrain_expert }
+			}
+			scope:sc_defender.location = {
+				OR = {
+					terrain = hills
+					terrain = mountains
+					terrain = desert_mountains
+					terrain = wetlands
+				}
+			}
+			custom_tooltip = {
+				text = d20_single_combat.tt.not_enough_points
+				var:d20_points >= d20_rough_terrain_expert_cost
+			}
+		}
+		show_as_unavailable = {
+			has_trait = rough_terrain_expert
+			scope:locale = flag:terrain_scope
+			NAND = {
+				scope:sc_attacker = { has_trait = rough_terrain_expert }
+				scope:sc_defender = { has_trait = rough_terrain_expert }
+			}
+			scope:sc_defender.location = {
+				OR = {
+					terrain = hills
+					terrain = mountains
+					terrain = desert_mountains
+					terrain = wetlands
+				}
+			}
+		}
+		trait = rough_terrain_expert
+		custom_tooltip = single_combat.0001.tt.rough_terrain_expert
+		show_as_tooltip = { d20_move_rough_terrain_expert_effect = yes }
+		# Only apply the move if scope:my_foe is still around to suffer the effects.
+		if = {
+			limit = {
+				scope:my_foe = { is_alive = yes }
+			}
+			hidden_effect = { d20_move_rough_terrain_expert_effect = yes }
+		}
+		stress_and_fulfillment_impact = {
+			diligent = miniscule_stress_impact_loss
+			calm = miniscule_stress_impact_loss
+			lazy = miniscule_stress_impact_gain
+			wrathful = miniscule_stress_impact_gain
+		}
+		ai_chance = {
+			base = 0
+			modifier = {
+				add = local_var:d20_ai_rough_terrain_expert
+				always = yes
+			}
+			sce_shrewd_fighter_scripted_modifier = yes
+		}
+	}
+
+	# Master of Terrain
+	option = {
+		name = d20_single_combat.move.forest_fighter
+		flavor = single_combat.0001.forest_fighter
+		trigger = {
+			has_trait = forest_fighter
+			scope:locale = flag:terrain_scope
+			NAND = {
+				scope:sc_attacker = { has_trait = forest_fighter }
+				scope:sc_defender = { has_trait = forest_fighter }
+			}
+			scope:sc_defender.location = {
+				OR = {
+					terrain = forest
+					terrain = taiga
+				}
+			}
+			custom_tooltip = {
+				text = d20_single_combat.tt.not_enough_points
+				var:d20_points >= d20_forest_fighter_cost
+			}
+		}
+		show_as_unavailable = {
+			has_trait = forest_fighter
+			scope:locale = flag:terrain_scope
+			NAND = {
+				scope:sc_attacker = { has_trait = forest_fighter }
+				scope:sc_defender = { has_trait = forest_fighter }
+			}
+			scope:sc_defender.location = {
+				OR = {
+					terrain = forest
+					terrain = taiga
+				}
+			}
+		}
+		trait = forest_fighter
+		custom_tooltip = single_combat.0001.tt.forest_fighter
+		show_as_tooltip = { d20_move_forest_fighter_effect = yes }
+		# Only apply the move if scope:my_foe is still around to suffer the effects.
+		if = {
+			limit = {
+				scope:my_foe = { is_alive = yes }
+			}
+			hidden_effect = { d20_move_forest_fighter_effect = yes }
+		}
+		stress_and_fulfillment_impact = {
+			diligent = miniscule_stress_impact_loss
+			calm = miniscule_stress_impact_loss
+			lazy = miniscule_stress_impact_gain
+			wrathful = miniscule_stress_impact_gain
+		}
+		ai_chance = {
+			base = 0
+			modifier = {
+				add = local_var:d20_ai_forest_fighter
+				always = yes
+			}
+			sce_shrewd_fighter_scripted_modifier = yes
+		}
+	}
+
+	# Berserkergang
+	option = {
+		name = d20_single_combat.move.raaargh
+		flavor = single_combat.0001.raaargh
+		trigger = {
+			has_trait = berserker
+			custom_tooltip = {
+				text = d20_single_combat.tt.not_enough_points
+				var:d20_points >= d20_raaargh_cost
+			}
+		}
+		show_as_unavailable = {
+			has_trait = berserker
+		}
+		trait = berserker
+		custom_tooltip = single_combat.0001.tt.raaargh
+		show_as_tooltip = { d20_move_raaargh_effect = yes }
+		# Only apply the move if scope:my_foe is still around to suffer the effects.
+		if = {
+			limit = {
+				scope:my_foe = { is_alive = yes }
+			}
+			hidden_effect = { d20_move_raaargh_effect = yes }
+		}
+		ai_chance = {
+			base = 0
+			modifier = {
+				add = local_var:d20_ai_raaargh
+				always = yes
+			}
+			sce_preferred_shrewd_fighter_scripted_modifier = yes
+		}
+	}
+
+	# Fueled by Pain
+	option = {
+		name = d20_single_combat.move.hurt_me_better
+		flavor = single_combat.0001.hurt_me_better
+		trigger = {
+			OR = {
+				has_trait = deviant
+				any_secret = { type = secret_deviant }
+			}
+			custom_tooltip = {
+				text = d20_single_combat.tt.not_enough_points
+				var:d20_points >= d20_hurt_me_better_cost
+			}
+		}
+		show_as_unavailable = {
+			OR = {
+				has_trait = deviant
+				any_secret = { type = secret_deviant }
+			}
+		}
+		trait = deviant
+		custom_tooltip = single_combat.0001.tt.hurt_me_better
+		show_as_tooltip = { d20_move_hurt_me_better_effect = yes }
+		# Only apply the move if scope:my_foe is still around to suffer the effects.
+		if = {
+			limit = {
+				scope:my_foe = { is_alive = yes }
+			}
+			hidden_effect = { d20_move_hurt_me_better_effect = yes }
+		}
+		ai_chance = {
+			base = 0
+			modifier = {
+				add = local_var:d20_ai_hurt_me_better
+				always = yes
+			}
+			sce_shrewd_fighter_scripted_modifier = yes
+		}
+	}
+
+	# Blade Dance
+	option = {
+		name = d20_single_combat.move.blade_dance
+		flavor = {
+			first_valid = {
+				triggered_desc = {
+					trigger = { is_landed = yes }
+					desc = single_combat.0001.blade_dance
+				}
+				triggered_desc = {
+					trigger = { is_landed = no }
+					desc = single_combat.0001.blade_dance_unlanded
+				}
+			}
+		}
+		trigger = {
+			has_trait = lifestyle_blademaster
+			custom_tooltip = {
+				text = d20_single_combat.tt.not_enough_points
+				var:d20_points >= d20_blade_dance_cost
+			}
+		}
+		show_as_unavailable = {
+			has_trait = lifestyle_blademaster
+		}
+		trait = lifestyle_blademaster
+		custom_tooltip = single_combat.0001.tt.blade_dance
+		show_as_tooltip = { d20_move_blade_dance_effect = yes }
+		# Only apply the move if scope:my_foe is still around to suffer the effects.
+		if = {
+			limit = {
+				scope:my_foe = { is_alive = yes }
+			}
+			hidden_effect = { d20_move_blade_dance_effect = yes }
+		}
+		ai_chance = {
+			base = 0
+			modifier = {
+				add = local_var:d20_ai_blade_dance
+				always = yes
+			}
+			sce_preferred_shrewd_fighter_scripted_modifier = yes
+		}
+	}
+
+	# Legendary Technique
+	option = {
+		name = d20_single_combat.move.technique_from_legend
+		flavor = single_combat.0001.technique_from_legend
+		trigger = {
+			learning >= very_high_skill_rating
+			custom_tooltip = {
+				text = d20_single_combat.tt.not_enough_points
+				var:d20_points >= d20_technique_from_legend_cost
+			}
+		}
+		show_as_unavailable = {
+			learning >= very_high_skill_rating
+		}
+		skill = learning
+		custom_tooltip = single_combat.0001.tt.technique_from_legend
+		show_as_tooltip = { d20_move_technique_from_legend_effect = yes }
+		# Only apply the move if scope:my_foe is still around to suffer the effects.
+		if = {
+			limit = {
+				scope:my_foe = { is_alive = yes }
+			}
+			hidden_effect = { d20_move_technique_from_legend_effect = yes }
+		}
+		stress_and_fulfillment_impact = {
+			brave = minor_stress_impact_loss
+			trusting = minor_stress_impact_loss
+			craven = minor_stress_impact_gain
+			paranoid = minor_stress_impact_gain
+		}
+		ai_chance = {
+			base = 0
+			modifier = {
+				add = local_var:d20_ai_technique_from_legend
+				always = yes
+			}
+			sce_shrewd_fighter_scripted_modifier = yes
+			modifier = {
+				add = sce_ai_mod_trait_weight_medium
+				has_trait = erudite
+			}
+			modifier = {
+				add = sce_ai_mod_trait_weight_light
+				has_trait = theologian
+			}
+		}
+	}
+
+	# Stoic Veteran
+	option = {
+		name = d20_single_combat.move.stoic_veteran
+		flavor = {
+			first_valid = {
+				triggered_desc = {
+					trigger = {
+						NOT = {
+							scope:my_foe = { has_trait = varangian }
+						}
+					}
+					desc = single_combat.0001.stoic_veteran.general
+				}
+				triggered_desc = {
+					trigger = {
+						scope:my_foe = { has_trait = varangian }
+					}
+					desc = single_combat.0001.stoic_veteran.other_varangian
+				}
+			}
+		}
+		trigger = {
+			has_trait = varangian
+			NOR = {
+				AND = {
+					this = scope:sc_defender
+					scope:sc_attacker = { is_roman_emperor_trigger = yes }
+				}
+				AND = {
+					this = scope:sc_attacker
+					scope:sc_defender = { is_roman_emperor_trigger = yes }
+				}
+			}
+			custom_tooltip = {
+				text = d20_single_combat.tt.not_enough_points
+				var:d20_points >= d20_stoic_veteran_cost
+			}
+		}
+		show_as_unavailable = {
+			has_trait = varangian
+			NOR = {
+				AND = {
+					this = scope:sc_defender
+					scope:sc_attacker = { is_roman_emperor_trigger = yes }
+				}
+				AND = {
+					this = scope:sc_attacker
+					scope:sc_defender = { is_roman_emperor_trigger = yes }
+				}
+			}
+		}
+		trait = varangian
+		custom_tooltip = single_combat.0001.tt.stoic_veteran
+		show_as_tooltip = { d20_move_stoic_veteran_effect = yes }
+		# Only apply the move if scope:my_foe is still around to suffer the effects.
+		if = {
+			limit = {
+				scope:my_foe = { is_alive = yes }
+			}
+			hidden_effect = { d20_move_stoic_veteran_effect = yes }
+		}
+		ai_chance = {
+			base = 0
+			modifier = {
+				add = local_var:d20_ai_stoic_veteran
+				always = yes
+			}
+			sce_preferred_shrewd_fighter_scripted_modifier = yes
+		}
+	}
+
+	# Silvered Vision
+	option = {
+		name = d20_single_combat.move.pocket_silver
+		flavor = single_combat.0001.pocket_silver
+		trigger = {
+			stewardship >= very_high_skill_rating
+			short_term_gold >= combat_move_pocket_silver_value
+			NOT = { has_trait = maimed }
+			custom_tooltip = {
+				text = d20_single_combat.tt.not_enough_points
+				var:d20_points >= d20_pocket_silver_cost
+			}
+		}
+		show_as_unavailable = {
+			stewardship >= very_high_skill_rating
+			short_term_gold >= combat_move_pocket_silver_value
+			NOT = { has_trait = maimed }
+		}
+		skill = stewardship
+		custom_tooltip = single_combat.0001.tt.pocket_silver
+		show_as_tooltip = { d20_move_pocket_silver_effect = yes }
+		# Only apply the move if scope:my_foe is still around to suffer the effects.
+		if = {
+			limit = {
+				scope:my_foe = { is_alive = yes }
+			}
+			hidden_effect = { d20_move_pocket_silver_effect = yes }
+		}
+		stress_and_fulfillment_impact = {
+			deceitful = miniscule_stress_impact_loss
+			arbitrary = miniscule_stress_impact_loss
+			generous = miniscule_stress_impact_loss
+			honest = miniscule_stress_impact_gain
+			just = miniscule_stress_impact_gain
+			greedy = miniscule_stress_impact_gain
+		}
+		ai_chance = {
+			base = 0
+			modifier = {
+				add = local_var:d20_ai_pocket_silver
+				always = yes
+			}
+			ai_value_modifier = { ai_greed = -0.5 }
+			modifier = {
+				add = sce_ai_mod_trait_down_weight_medium
+				has_trait = avaricious
+			}
+		}
+	}
+
+	# In Command
+	option = {
+		name = d20_single_combat.move.martial_voice
+		flavor = single_combat.0001.martial_voice
+		trigger = {
+			martial >= very_high_skill_rating
+			OR = {
+				AND = {
+					this = scope:sc_defender
+					scope:sc_attacker = {
+						exists = house
+						NOR = {
+							has_trait = peasant_leader
+							government_has_flag = government_is_republic
+							government_has_flag = government_is_merchant
+						}
+					}
+				}
+				AND = {
+					this = scope:sc_attacker
+					scope:sc_defender = {
+						exists = house
+						NOR = {
+							has_trait = peasant_leader
+							government_has_flag = government_is_republic
+							government_has_flag = government_is_merchant
+						}
+					}
+				}
+			}
+			custom_tooltip = {
+				text = d20_single_combat.tt.not_enough_points
+				var:d20_points >= d20_martial_voice_cost
+			}
+		}
+		show_as_unavailable = {
+			martial >= very_high_skill_rating
+			OR = {
+				AND = {
+					this = scope:sc_defender
+					scope:sc_attacker = {
+						exists = house
+						NOR = {
+							has_trait = peasant_leader
+							government_has_flag = government_is_republic
+							government_has_flag = government_is_merchant
+						}
+					}
+				}
+				AND = {
+					this = scope:sc_attacker
+					scope:sc_defender = {
+						exists = house
+						NOR = {
+							has_trait = peasant_leader
+							government_has_flag = government_is_republic
+							government_has_flag = government_is_merchant
+						}
+					}
+				}
+			}
+		}
+		skill = martial
+		custom_tooltip = single_combat.0001.tt.martial_voice
+		show_as_tooltip = { d20_move_martial_voice_effect = yes }
+		# Only apply the move if scope:my_foe is still around to suffer the effects.
+		if = {
+			limit = {
+				scope:my_foe = { is_alive = yes }
+			}
+			hidden_effect = { d20_move_martial_voice_effect = yes }
+		}
+		stress_and_fulfillment_impact = {
+			callous = miniscule_stress_impact_loss
+			sadistic = miniscule_stress_impact_loss
+			gregarious = miniscule_stress_impact_loss
+			compassionate = miniscule_stress_impact_gain
+			shy = miniscule_stress_impact_gain
+		}
+		ai_chance = {
+			base = 0
+			modifier = {
+				add = local_var:d20_ai_martial_voice
+				always = yes
+			}
+			sce_enjoys_arrogant_speeches_scripted_modifier = yes
+			modifier = {
+				add = sce_ai_mod_trait_weight_medium
+				has_trait = strategist
+			}
+		}
+	}
+
+	# Butchery
+	option = {
+		name = d20_single_combat.move.butchery
+		flavor = single_combat.0001.butchery
+		trigger = {
+			has_trait = viking
+			custom_tooltip = {
+				text = d20_single_combat.tt.not_enough_points
+				var:d20_points >= d20_butchery_cost
+			}
+		}
+		show_as_unavailable = {
+			has_trait = viking
+		}
+		trait = viking
+		custom_tooltip = single_combat.0001.tt.butchery
+		show_as_tooltip = { d20_move_butchery_effect = yes }
+		# Only apply the move if scope:my_foe is still around to suffer the effects.
+		if = {
+			limit = {
+				scope:my_foe = { is_alive = yes }
+			}
+			hidden_effect = { d20_move_butchery_effect = yes }
+		}
+		stress_and_fulfillment_impact = {
+			callous = minor_stress_impact_loss
+			sadistic = minor_stress_impact_loss
+			compassionate = minor_stress_impact_gain
+		}
+		ai_chance = {
+			base = 0
+			modifier = {
+				add = local_var:d20_ai_butchery
+				always = yes
+			}
+			sce_preferred_shrewd_fighter_scripted_modifier = yes
+		}
+	}
+
+	# Like a Viper
+	option = {
+		name = d20_single_combat.move.like_a_viper
+		flavor = single_combat.0001.like_a_viper
+		trigger = {
+			intrigue >= very_high_skill_rating
+			custom_tooltip = {
+				text = d20_single_combat.tt.not_enough_points
+				var:d20_points >= d20_like_a_viper_cost
+			}
+		}
+		show_as_unavailable = {
+			intrigue >= very_high_skill_rating
+		}
+		skill = intrigue
+		custom_tooltip = single_combat.0001.tt.like_a_viper
+		show_as_tooltip = { d20_move_like_a_viper_effect = yes }
+		# Only apply the move if scope:my_foe is still around to suffer the effects.
+		if = {
+			limit = {
+				scope:my_foe = { is_alive = yes }
+			}
+			hidden_effect = { d20_move_like_a_viper_effect = yes }
+		}
+		stress_and_fulfillment_impact = {
+			deceitful = minor_stress_impact_loss
+			arbitrary = minor_stress_impact_loss
+			honest = minor_stress_impact_gain
+			just = minor_stress_impact_gain
+		}
+		ai_chance = {
+			base = 0
+			modifier = {
+				add = local_var:d20_ai_like_a_viper
+				always = yes
+			}
+			sce_shrewd_fighter_scripted_modifier = yes
+			modifier = {
+				add = sce_ai_mod_trait_weight_heavy
+				has_trait = schemer
+			}
+			modifier = {
+				add = sce_ai_mod_trait_weight_medium
+				has_trait = torturer
+			}
+		}
+	}
+
+	# Mocking Boast
+	option = {
+		name = d20_single_combat.move.mocking_boast
+		flavor = single_combat.0001.mocking_boast
+		trigger = {
+			OR = {
+				AND = {
+					this = scope:sc_attacker
+					scope:sc_attacker.prestige_level > scope:sc_defender.prestige_level
+					scope:sc_defender = {
+						NOT = { has_trait = humble }
+					}
+				}
+				AND = {
+					this = scope:sc_defender
+					scope:sc_defender.prestige_level > scope:sc_attacker.prestige_level
+					scope:sc_attacker = {
+						NOT = { has_trait = humble }
+					}
+				}
+			}
+			custom_tooltip = {
+				text = d20_single_combat.tt.not_enough_points
+				var:d20_points >= d20_mocking_boast_cost
+			}
+		}
+		show_as_unavailable = {
+			OR = {
+				AND = {
+					this = scope:sc_attacker
+					scope:sc_attacker.prestige_level > scope:sc_defender.prestige_level
+					scope:sc_defender = {
+						NOT = { has_trait = humble }
+					}
+				}
+				AND = {
+					this = scope:sc_defender
+					scope:sc_defender.prestige_level > scope:sc_attacker.prestige_level
+					scope:sc_attacker = {
+						NOT = { has_trait = humble }
+					}
+				}
+			}
+		}
+		custom_tooltip = single_combat.0001.tt.mocking_boast
+		show_as_tooltip = { d20_move_mocking_boast_effect = yes }
+		# Only apply the move if scope:my_foe is still around to suffer the effects.
+		if = {
+			limit = {
+				scope:my_foe = { is_alive = yes }
+			}
+			hidden_effect = { d20_move_mocking_boast_effect = yes }
+		}
+		stress_and_fulfillment_impact = {
+			callous = miniscule_stress_impact_loss
+			sadistic = miniscule_stress_impact_loss
+			arrogant = miniscule_stress_impact_loss
+			compassionate = miniscule_stress_impact_gain
+			humble = miniscule_stress_impact_gain
+		}
+		ai_chance = {
+			base = 0
+			modifier = {
+				add = local_var:d20_ai_mocking_boast
+				always = yes
+			}
+			sce_enjoys_arrogant_speeches_scripted_modifier = yes
+		}
+	}
+
+	# Something to Hide
+	option = {
+		name = d20_single_combat.move.something_to_hide
+		flavor = single_combat.0001.something_to_hide
+		trigger = {
+			OR = {
+				AND = {
+					this = scope:sc_attacker
+					has_usable_hook = scope:sc_defender
+				}
+				AND = {
+					this = scope:sc_defender
+					has_usable_hook = scope:sc_attacker
+				}
+			}
+			duel_will_end_in_opponent_death_trigger = no
+			custom_tooltip = {
+				text = d20_single_combat.tt.not_enough_points
+				var:d20_points >= d20_something_to_hide_cost
+			}
+		}
+		show_as_unavailable = {
+			OR = {
+				AND = {
+					this = scope:sc_attacker
+					has_usable_hook = scope:sc_defender
+				}
+				AND = {
+					this = scope:sc_defender
+					has_usable_hook = scope:sc_attacker
+				}
+			}
+			duel_will_end_in_opponent_death_trigger = no
+		}
+		custom_tooltip = single_combat.0001.tt.something_to_hide
+		show_as_tooltip = { d20_move_something_to_hide_effect = yes }
+		# Only apply the move if scope:my_foe is still around to suffer the effects.
+		if = {
+			limit = {
+				scope:my_foe = { is_alive = yes }
+			}
+			hidden_effect = { d20_move_something_to_hide_effect = yes }
+		}
+		stress_and_fulfillment_impact = {
+			deceitful = miniscule_stress_impact_loss
+			arbitrary = miniscule_stress_impact_loss
+			honest = miniscule_stress_impact_gain
+			just = miniscule_stress_impact_gain
+		}
+		ai_chance = {
+			base = 0
+			modifier = {
+				add = local_var:d20_ai_something_to_hide
+				always = yes
+			}
+			sce_enjoys_arrogant_speeches_scripted_modifier = yes
+			modifier = {
+				add = sce_ai_mod_trait_weight_light
+				has_trait = schemer
+			}
+		}
+	}
+
+	# Feint & Stab
+	option = {
+		name = d20_single_combat.move.feint_and_stab
+		flavor = single_combat.0001.feint_and_stab
+		trigger = {
+			has_trait = lifestyle_hunter
+			NOT = { has_trait = maimed }
+			custom_tooltip = {
+				text = d20_single_combat.tt.not_enough_points
+				var:d20_points >= d20_feint_and_stab_cost
+			}
+		}
+		show_as_unavailable = {
+			has_trait = lifestyle_hunter
+			NOT = { has_trait = maimed }
+		}
+		trait = lifestyle_hunter
+		custom_tooltip = single_combat.0001.tt.feint_and_stab
+		show_as_tooltip = { d20_move_feint_and_stab_effect = yes }
+		# Only apply the move if scope:my_foe is still around to suffer the effects.
+		if = {
+			limit = {
+				scope:my_foe = { is_alive = yes }
+			}
+			hidden_effect = { d20_move_feint_and_stab_effect = yes }
+		}
+		stress_and_fulfillment_impact = {
+			deceitful = minor_stress_impact_loss
+			arbitrary = minor_stress_impact_loss
+			honest = minor_stress_impact_gain
+			just = minor_stress_impact_gain
+		}
+		ai_chance = {
+			base = 0
+			modifier = {
+				add = local_var:d20_ai_feint_and_stab
+				always = yes
+			}
+			sce_preferred_shrewd_fighter_scripted_modifier = yes
+		}
+	}
+
+	# Divine Wrath
+	option = {
+		name = d20_single_combat.move.wrath_of_highgod
+		flavor = single_combat.0001.wrath_of_highgod
+		trigger = {
+			has_trait = zealous
+			faith = {
+				NOT = { has_doctrine_parameter = holy_wars_forbidden }
+			}
+			custom_tooltip = {
+				text = d20_single_combat.tt.not_enough_points
+				var:d20_points >= d20_wrath_of_highgod_cost
+			}
+		}
+		show_as_unavailable = {
+			has_trait = zealous
+			faith = {
+				NOT = { has_doctrine_parameter = holy_wars_forbidden }
+			}
+		}
+		trait = zealous
+		custom_tooltip = single_combat.0001.tt.wrath_of_highgod
+		show_as_tooltip = { d20_move_wrath_of_highgod_effect = yes }
+		# Only apply the move if scope:my_foe is still around to suffer the effects.
+		if = {
+			limit = {
+				scope:my_foe = { is_alive = yes }
+			}
+			hidden_effect = { d20_move_wrath_of_highgod_effect = yes }
+		}
+		stress_and_fulfillment_impact = {
+			craven = miniscule_stress_impact_loss
+			brave = miniscule_stress_impact_gain
+		}
+		ai_chance = {
+			base = 0
+			modifier = {
+				add = local_var:d20_ai_wrath_of_highgod
+				always = yes
+			}
+			sce_enjoys_arrogant_speeches_scripted_modifier = yes
+		}
+	}
+
+	# An Unexpected Ally
+	option = {
+		name = d20_single_combat.move.is_that_a_crocodile
+		flavor = single_combat.0001.is_that_a_crocodile
+		trigger = {
+			scope:locale = flag:terrain_scope
+			NOT = { exists = scope:had_crocodile }
+			single_combat_location_has_crocodilians_trigger = yes
+			duel_will_end_in_opponent_death_trigger = yes
+			has_variable = d20_crocodile_here
+			NOT = {
+				AND = {
+					this = scope:sc_attacker
+					scope:fixed = flag:sc_defender
+				}
+			}
+			NOT = {
+				AND = {
+					this = scope:sc_defender
+					scope:fixed = flag:sc_attacker
+				}
+			}
+			custom_tooltip = {
+				text = d20_single_combat.tt.not_enough_points
+				var:d20_points >= d20_is_that_a_crocodile_cost
+			}
+		}
+		show_as_unavailable = {
+			scope:locale = flag:terrain_scope
+			NOT = { exists = scope:had_crocodile }
+			single_combat_location_has_crocodilians_trigger = yes
+			duel_will_end_in_opponent_death_trigger = yes
+			has_variable = d20_crocodile_here
+			NOT = {
+				AND = {
+					this = scope:sc_attacker
+					scope:fixed = flag:sc_defender
+				}
+			}
+			NOT = {
+				AND = {
+					this = scope:sc_defender
+					scope:fixed = flag:sc_attacker
+				}
+			}
+		}
+		custom_tooltip = single_combat.0001.tt.is_that_a_crocodile
+		show_as_tooltip = { d20_move_is_that_a_crocodile_effect = yes }
+		# Only apply the move if scope:my_foe is still around to suffer the effects.
+		if = {
+			limit = {
+				scope:my_foe = { is_alive = yes }
+			}
+			hidden_effect = { d20_move_is_that_a_crocodile_effect = yes }
+		}
+		ai_chance = {
+			base = 0
+			modifier = {
+				add = d20_ai_crocodile_weight
+				always = yes
+			}
+		}
+	}
+
+	# Disheartening Speech
+	option = {
+		name = d20_single_combat.move.reason_you_suck_speech
+		flavor = single_combat.0001.reason_you_suck_speech
+		trigger = {
+			diplomacy >= very_high_skill_rating
+			custom_tooltip = {
+				text = d20_single_combat.tt.not_enough_points
+				var:d20_points >= d20_reason_you_suck_speech_cost
+			}
+		}
+		show_as_unavailable = {
+			diplomacy >= very_high_skill_rating
+		}
+		skill = diplomacy
+		custom_tooltip = single_combat.0001.tt.reason_you_suck_speech
+		show_as_tooltip = { d20_move_reason_you_suck_speech_effect = yes }
+		# Only apply the move if scope:my_foe is still around to suffer the effects.
+		if = {
+			limit = {
+				scope:my_foe = { is_alive = yes }
+			}
+			hidden_effect = { d20_move_reason_you_suck_speech_effect = yes }
+		}
+		stress_and_fulfillment_impact = {
+			callous = miniscule_stress_impact_loss
+			sadistic = miniscule_stress_impact_loss
+			gregarious = miniscule_stress_impact_loss
+			compassionate = miniscule_stress_impact_gain
+			shy = miniscule_stress_impact_gain
+		}
+		ai_chance = {
+			base = 0
+			modifier = {
+				add = local_var:d20_ai_reason_you_suck_speech
+				always = yes
+			}
+			sce_enjoys_arrogant_speeches_scripted_modifier = yes
+		}
+	}
+
+	# Unstable Foundations
+	option = {
+		name = d20_single_combat.move.special_fallback
+		flavor = single_combat.0001.special_fallback
+		trigger = {
+			custom_tooltip = {
+				text = d20_single_combat.tt.not_enough_points
+				var:d20_points >= d20_special_fallback_cost
+			}
+		}
+		show_as_unavailable = { always = yes }
+		custom_tooltip = single_combat.0001.tt.special_fallback
+		show_as_tooltip = { d20_move_special_fallback_effect = yes }
+		# Only apply the move if scope:my_foe is still around to suffer the effects.
+		if = {
+			limit = {
+				scope:my_foe = { is_alive = yes }
+			}
+			hidden_effect = { d20_move_special_fallback_effect = yes }
+		}
+		ai_chance = {
+			base = 0
+			modifier = {
+				add = local_var:d20_ai_special_fallback
+				always = yes
+			}
+		}
+	}
+
+	# Strict Guard
+	option = {
+		name = d20_single_combat.move.strict_guard
+		flavor = single_combat.0001.strict_guard
+		trigger = {
+			custom_tooltip = {
+				text = d20_single_combat.tt.not_enough_points
+				var:d20_points >= d20_strict_guard_cost
+			}
+		}
+		show_as_unavailable = { always = yes }
+		custom_tooltip = single_combat.0001.tt.strict_guard
+		show_as_tooltip = { d20_move_strict_guard_effect = yes }
+		# Only apply the move if scope:my_foe is still around to suffer the effects.
+		if = {
+			limit = {
+				scope:my_foe = { is_alive = yes }
+			}
+			hidden_effect = { d20_move_strict_guard_effect = yes }
+		}
+		stress_and_fulfillment_impact = {
+			patient = miniscule_stress_impact_loss
+			calm = miniscule_stress_impact_loss
+			impatient = miniscule_stress_impact_gain
+			wrathful = miniscule_stress_impact_gain
+		}
+		ai_chance = {
+			base = 0
+			modifier = {
+				add = local_var:d20_ai_strict_guard
+				always = yes
+			}
+			sce_timid_personality_scripted_modifier = yes
+		}
+	}
+
+	# Guard
+	option = {
+		name = d20_single_combat.move.guard
+		flavor = single_combat.0001.guard
+		trigger = {
+			custom_tooltip = {
+				text = d20_single_combat.tt.not_enough_points
+				var:d20_points >= d20_guard_cost
+			}
+		}
+		show_as_unavailable = { always = yes }
+		custom_tooltip = single_combat.0001.tt.guard
+		show_as_tooltip = { d20_move_guard_effect = yes }
+		# Only apply the move if scope:my_foe is still around to suffer the effects.
+		if = {
+			limit = {
+				scope:my_foe = { is_alive = yes }
+			}
+			hidden_effect = { d20_move_guard_effect = yes }
+		}
+		stress_and_fulfillment_impact = {
+			patient = miniscule_stress_impact_loss
+			calm = miniscule_stress_impact_loss
+			impatient = miniscule_stress_impact_gain
+			wrathful = miniscule_stress_impact_gain
+		}
+		ai_chance = {
+			base = 0
+			modifier = {
+				add = local_var:d20_ai_guard
+				always = yes
+			}
+			sce_timid_personality_scripted_modifier = yes
+		}
+	}
+
+	# Wait & Hope
+	option = {
+		name = d20_single_combat.move.wait_and_hope
+		flavor = single_combat.0001.wait_and_hope
+		trigger = {
+			custom_tooltip = {
+				text = d20_single_combat.tt.not_enough_points
+				var:d20_points >= d20_wait_and_hope_cost
+			}
+		}
+		show_as_unavailable = { always = yes }
+		custom_tooltip = single_combat.0001.tt.wait_and_hope
+		show_as_tooltip = { d20_move_wait_and_hope_effect = yes }
+		# Only apply the move if scope:my_foe is still around to suffer the effects.
+		if = {
+			limit = {
+				scope:my_foe = { is_alive = yes }
+			}
+			hidden_effect = { d20_move_wait_and_hope_effect = yes }
+		}
+		stress_and_fulfillment_impact = {
+			patient = miniscule_stress_impact_loss
+			calm = miniscule_stress_impact_loss
+			impatient = miniscule_stress_impact_gain
+			wrathful = miniscule_stress_impact_gain
+		}
+		ai_chance = {
+			base = 0
+			modifier = {
+				add = local_var:d20_ai_wait_and_hope
+				always = yes
+			}
+			sce_timid_personality_scripted_modifier = yes
+		}
+	}
+
+	# Confident Attack
+	option = {
+		name = d20_single_combat.move.confident_attack
+		flavor = single_combat.0001.confident_attack
+		trigger = {
+			custom_tooltip = {
+				text = d20_single_combat.tt.not_enough_points
+				var:d20_points >= d20_confident_attack_cost
+			}
+		}
+		show_as_unavailable = { always = yes }
+		custom_tooltip = single_combat.0001.tt.confident_attack
+		show_as_tooltip = { d20_move_confident_attack_effect = yes }
+		# Only apply the move if scope:my_foe is still around to suffer the effects.
+		if = {
+			limit = {
+				scope:my_foe = { is_alive = yes }
+			}
+			hidden_effect = { d20_move_confident_attack_effect = yes }
+		}
+		ai_chance = {
+			base = 0
+			modifier = {
+				add = local_var:d20_ai_confident_attack
+				always = yes
+			}
+			sce_rational_personality_scripted_modifier = yes
+		}
+	}
+
+	# Probing Attack
+	option = {
+		name = d20_single_combat.move.probing_attack
+		flavor = single_combat.0001.probing_attack
+		trigger = {
+			custom_tooltip = {
+				text = d20_single_combat.tt.not_enough_points
+				var:d20_points >= d20_probing_attack_cost
+			}
+		}
+		show_as_unavailable = { always = yes }
+		custom_tooltip = single_combat.0001.tt.probing_attack
+		show_as_tooltip = { d20_move_probing_attack_effect = yes }
+		# Only apply the move if scope:my_foe is still around to suffer the effects.
+		if = {
+			limit = {
+				scope:my_foe = { is_alive = yes }
+			}
+			hidden_effect = { d20_move_probing_attack_effect = yes }
+		}
+		ai_chance = {
+			base = 0
+			modifier = {
+				add = local_var:d20_ai_probing_attack
+				always = yes
+			}
+			sce_rational_personality_scripted_modifier = yes
+		}
+	}
+
+	# Surprise Attack
+	option = {
+		name = d20_single_combat.move.surprise_attack
+		flavor = single_combat.0001.surprise_attack
+		trigger = {
+			OR = {
+				AND = {
+					this = scope:sc_attacker
+					scope:sc_defender = {
+						NOT = { has_trait = paranoid }
+					}
+				}
+				AND = {
+					this = scope:sc_defender
+					scope:sc_attacker = {
+						NOT = { has_trait = paranoid }
+					}
+				}
+			}
+			custom_tooltip = {
+				text = d20_single_combat.tt.not_enough_points
+				var:d20_points >= d20_surprise_attack_cost
+			}
+		}
+		show_as_unavailable = {
+			OR = {
+				AND = {
+					this = scope:sc_attacker
+					scope:sc_defender = {
+						NOT = { has_trait = paranoid }
+					}
+				}
+				AND = {
+					this = scope:sc_defender
+					scope:sc_attacker = {
+						NOT = { has_trait = paranoid }
+					}
+				}
+			}
+		}
+		custom_tooltip = single_combat.0001.tt.surprise_attack
+		show_as_tooltip = { d20_move_surprise_attack_effect = yes }
+		# Only apply the move if scope:my_foe is still around to suffer the effects.
+		if = {
+			limit = {
+				scope:my_foe = { is_alive = yes }
+			}
+			hidden_effect = { d20_move_surprise_attack_effect = yes }
+		}
+		ai_chance = {
+			base = 0
+			modifier = {
+				add = local_var:d20_ai_surprise_attack
+				always = yes
+			}
+			sce_preferred_rational_personality_scripted_modifier = yes
+		}
+	}
+
+	# Tire Opponent
+	option = {
+		name = d20_single_combat.move.tire_opponent
+		flavor = single_combat.0001.tire_opponent
+		trigger = {
+			custom_tooltip = {
+				text = d20_single_combat.tt.not_enough_points
+				var:d20_points >= d20_tire_opponent_cost
+			}
+		}
+		show_as_unavailable = { always = yes }
+		custom_tooltip = single_combat.0001.tt.tire_opponent
+		show_as_tooltip = { d20_move_tire_opponent_effect = yes }
+		# Only apply the move if scope:my_foe is still around to suffer the effects.
+		if = {
+			limit = {
+				scope:my_foe = { is_alive = yes }
+			}
+			hidden_effect = { d20_move_tire_opponent_effect = yes }
+		}
+		stress_and_fulfillment_impact = {
+			diligent = miniscule_stress_impact_loss
+			calm = miniscule_stress_impact_loss
+			lazy = miniscule_stress_impact_gain
+			wrathful = miniscule_stress_impact_gain
+		}
+		ai_chance = {
+			base = 0
+			modifier = {
+				add = local_var:d20_ai_tire_opponent
+				always = yes
+			}
+			sce_preferred_rational_personality_scripted_modifier = yes
+		}
+	}
+
+	# Unsure Attack
+	option = {
+		name = d20_single_combat.move.unsure_attack
+		flavor = {
+			first_valid = {
+				triggered_desc = {
+					trigger = { scope:fatality = flag:no }
+					desc = single_combat.0001.unsure_attack_non_fatal
+				}
+				desc = single_combat.0001.unsure_attack
+			}
+		}
+		trigger = {
+			custom_tooltip = {
+				text = d20_single_combat.tt.not_enough_points
+				var:d20_points >= d20_unsure_attack_cost
+			}
+		}
+		show_as_unavailable = { always = yes }
+		custom_tooltip = single_combat.0001.tt.unsure_attack
+		show_as_tooltip = { d20_move_unsure_attack_effect = yes }
+		# Only apply the move if scope:my_foe is still around to suffer the effects.
+		if = {
+			limit = {
+				scope:my_foe = { is_alive = yes }
+			}
+			hidden_effect = { d20_move_unsure_attack_effect = yes }
+		}
+		ai_chance = {
+			base = 0
+			modifier = {
+				add = local_var:d20_ai_unsure_attack
+				always = yes
+			}
+			sce_rational_personality_scripted_modifier = yes
+		}
+	}
+
+	# Taunt
+	option = {
+		name = d20_single_combat.move.taunt
+		flavor = single_combat.0001.taunt
+		trigger = {
+			OR = {
+				AND = {
+					this = scope:sc_attacker
+					scope:sc_defender = {
+						is_ai = yes
+						NOT = { has_trait = calm }
+					}
+				}
+				AND = {
+					this = scope:sc_defender
+					scope:sc_attacker = {
+						is_ai = yes
+						NOT = { has_trait = calm }
+					}
+				}
+			}
+			custom_tooltip = {
+				text = d20_single_combat.tt.not_enough_points
+				var:d20_points >= d20_taunt_cost
+			}
+		}
+		show_as_unavailable = {
+			OR = {
+				AND = {
+					this = scope:sc_attacker
+					scope:sc_defender = {
+						is_ai = yes
+						NOT = { has_trait = calm }
+					}
+				}
+				AND = {
+					this = scope:sc_defender
+					scope:sc_attacker = {
+						is_ai = yes
+						NOT = { has_trait = calm }
+					}
+				}
+			}
+		}
+		custom_tooltip = single_combat.0001.tt.taunt
+		show_as_tooltip = { d20_move_taunt_effect = yes }
+		# Only apply the move if scope:my_foe is still around to suffer the effects.
+		if = {
+			limit = {
+				scope:my_foe = { is_alive = yes }
+			}
+			hidden_effect = { d20_move_taunt_effect = yes }
+		}
+		stress_and_fulfillment_impact = {
+			callous = miniscule_stress_impact_loss
+			sadistic = miniscule_stress_impact_loss
+			compassionate = miniscule_stress_impact_gain
+		}
+		ai_chance = {
+			base = 0
+			modifier = {
+				add = local_var:d20_ai_taunt
+				always = yes
+			}
+			sce_preferred_timid_personality_scripted_modifier = yes
+		}
+	}
+
+	# Expert Onslaught
+	option = {
+		name = d20_single_combat.move.expert_onslaught
+		flavor = single_combat.0001.expert_onslaught
+		trigger = {
+			custom_tooltip = {
+				text = d20_single_combat.tt.not_enough_points
+				var:d20_points >= d20_expert_onslaught_cost
+			}
+		}
+		show_as_unavailable = { always = yes }
+		custom_tooltip = single_combat.0001.tt.expert_onslaught
+		show_as_tooltip = { d20_move_expert_onslaught_effect = yes }
+		# Only apply the move if scope:my_foe is still around to suffer the effects.
+		if = {
+			limit = {
+				scope:my_foe = { is_alive = yes }
+			}
+			hidden_effect = { d20_move_expert_onslaught_effect = yes }
+		}
+		stress_and_fulfillment_impact = {
+			impatient = miniscule_stress_impact_loss
+			wrathful = miniscule_stress_impact_loss
+			patient = miniscule_stress_impact_gain
+			calm = miniscule_stress_impact_gain
+		}
+		ai_chance = {
+			base = 0
+			modifier = {
+				add = local_var:d20_ai_expert_onslaught
+				always = yes
+			}
+			sce_aggressive_personality_scripted_modifier = yes
+		}
+	}
+
+	# Onslaught
+	option = {
+		name = d20_single_combat.move.onslaught
+		flavor = single_combat.0001.onslaught
+		trigger = {
+			custom_tooltip = {
+				text = d20_single_combat.tt.not_enough_points
+				var:d20_points >= d20_onslaught_cost
+			}
+		}
+		show_as_unavailable = { always = yes }
+		custom_tooltip = single_combat.0001.tt.onslaught
+		show_as_tooltip = { d20_move_onslaught_effect = yes }
+		# Only apply the move if scope:my_foe is still around to suffer the effects.
+		if = {
+			limit = {
+				scope:my_foe = { is_alive = yes }
+			}
+			hidden_effect = { d20_move_onslaught_effect = yes }
+		}
+		stress_and_fulfillment_impact = {
+			impatient = miniscule_stress_impact_loss
+			wrathful = miniscule_stress_impact_loss
+			patient = miniscule_stress_impact_gain
+			calm = miniscule_stress_impact_gain
+		}
+		ai_chance = {
+			base = 0
+			modifier = {
+				add = local_var:d20_ai_onslaught
+				always = yes
+			}
+			sce_aggressive_personality_scripted_modifier = yes
+		}
+	}
+
+	# Enthusiastic Onslaught
+	option = {
+		name = d20_single_combat.move.enthusiastic_onslaught
+		flavor = {
+			first_valid = {
+				triggered_desc = {
+					trigger = { house_not_allowed_to_yell_motto_trigger = yes }
+					desc = single_combat.0001.enthusiastic_onslaught.banned_house
+				}
+				triggered_desc = {
+					trigger = {
+						house_not_allowed_to_yell_motto_trigger = no
+						scope:sc_attacker.house = scope:sc_defender.house
+					}
+					desc = single_combat.0001.enthusiastic_onslaught.own_house
+				}
+				triggered_desc = {
+					trigger = {
+						house_not_allowed_to_yell_motto_trigger = no
+						scope:sc_attacker.house != scope:sc_defender.house
+					}
+					desc = single_combat.0001.enthusiastic_onslaught.motto
+				}
+			}
+		}
+		trigger = {
+			custom_tooltip = {
+				text = d20_single_combat.tt.not_enough_points
+				var:d20_points >= d20_enthusiastic_onslaught_cost
+			}
+		}
+		show_as_unavailable = { always = yes }
+		custom_tooltip = single_combat.0001.tt.enthusiastic_onslaught
+		show_as_tooltip = { d20_move_enthusiastic_onslaught_effect = yes }
+		# Only apply the move if scope:my_foe is still around to suffer the effects.
+		if = {
+			limit = {
+				scope:my_foe = { is_alive = yes }
+			}
+			hidden_effect = { d20_move_enthusiastic_onslaught_effect = yes }
+		}
+		stress_and_fulfillment_impact = {
+			impatient = miniscule_stress_impact_loss
+			wrathful = miniscule_stress_impact_loss
+			patient = miniscule_stress_impact_gain
+			calm = miniscule_stress_impact_gain
+		}
+		ai_chance = {
+			base = 0
+			modifier = {
+				add = local_var:d20_ai_enthusiastic_onslaught
+				always = yes
+			}
+			sce_aggressive_personality_scripted_modifier = yes
+		}
+	}
+
+	# Clouded Vision
+	option = {
+		name = d20_single_combat.move.pocket_sand
+		flavor = single_combat.0001.pocket_sand
+		trigger = {
+			NOT = { has_trait = maimed }
+			custom_tooltip = {
+				text = d20_single_combat.tt.not_enough_points
+				var:d20_points >= d20_pocket_sand_cost
+			}
+		}
+		show_as_unavailable = {
+			NOT = { has_trait = maimed }
+		}
+		custom_tooltip = single_combat.0001.tt.pocket_sand
+		show_as_tooltip = { d20_move_pocket_sand_effect = yes }
+		# Only apply the move if scope:my_foe is still around to suffer the effects.
+		if = {
+			limit = {
+				scope:my_foe = { is_alive = yes }
+			}
+			hidden_effect = { d20_move_pocket_sand_effect = yes }
+		}
+		stress_and_fulfillment_impact = {
+			deceitful = miniscule_stress_impact_loss
+			arbitrary = miniscule_stress_impact_loss
+			honest = miniscule_stress_impact_gain
+			just = miniscule_stress_impact_gain
+		}
+		ai_chance = {
+			base = 0
+			modifier = {
+				add = local_var:d20_ai_pocket_sand
+				always = yes
+			}
+			sce_preferred_timid_personality_scripted_modifier = yes
+		}
+	}
+
+	# Headbutt
+	option = {
+		name = d20_single_combat.move.nut_em
+		flavor = single_combat.0001.nut_em
+		trigger = {
+			custom_tooltip = {
+				text = d20_single_combat.tt.not_enough_points
+				var:d20_points >= d20_nut_em_cost
+			}
+		}
+		show_as_unavailable = { always = yes }
+		custom_tooltip = single_combat.0001.tt.nut_em
+		show_as_tooltip = { d20_move_nut_em_effect = yes }
+		# Only apply the move if scope:my_foe is still around to suffer the effects.
+		if = {
+			limit = {
+				scope:my_foe = { is_alive = yes }
+			}
+			hidden_effect = { d20_move_nut_em_effect = yes }
+		}
+		stress_and_fulfillment_impact = {
+			deceitful = miniscule_stress_impact_loss
+			arbitrary = miniscule_stress_impact_loss
+			honest = miniscule_stress_impact_gain
+			just = miniscule_stress_impact_gain
+		}
+		ai_chance = {
+			base = 0
+			modifier = {
+				add = local_var:d20_ai_nut_em
+				always = yes
+			}
+			sce_preferred_aggressive_personality_scripted_modifier = yes
+		}
+	}
+
+	# Lightning Assault
+	option = {
+		name = d20_single_combat.move.lightning_assault
+		flavor = single_combat.0001.lightning_assault
+		trigger = {
+			custom_tooltip = {
+				text = d20_single_combat.tt.not_enough_points
+				var:d20_points >= d20_lightning_assault_cost
+			}
+		}
+		show_as_unavailable = { always = yes }
+		custom_tooltip = single_combat.0001.tt.lightning_assault
+		show_as_tooltip = { d20_move_lightning_assault_effect = yes }
+		# Only apply the move if scope:my_foe is still around to suffer the effects.
+		if = {
+			limit = {
+				scope:my_foe = { is_alive = yes }
+			}
+			hidden_effect = { d20_move_lightning_assault_effect = yes }
+		}
+		stress_and_fulfillment_impact = {
+			impatient = miniscule_stress_impact_loss
+			diligent = miniscule_stress_impact_loss
+			patient = miniscule_stress_impact_gain
+			lazy = miniscule_stress_impact_gain
+		}
+		ai_chance = {
+			base = 0
+			modifier = {
+				add = local_var:d20_ai_lightning_assault
+				always = yes
+			}
+			sce_preferred_aggressive_personality_scripted_modifier = yes
+		}
+	}
+
+	# Hail Mary
+	option = {
+		name = d20_single_combat.move.hail_mary
+		flavor = single_combat.0001.hail_mary
+		trigger = {
+			custom_tooltip = {
+				text = d20_single_combat.tt.not_enough_points
+				var:d20_points >= d20_hail_mary_cost
+			}
+		}
+		show_as_unavailable = { always = yes }
+		custom_tooltip = single_combat.0001.tt.hail_mary
+		show_as_tooltip = { d20_move_hail_mary_effect = yes }
+		# Only apply the move if scope:my_foe is still around to suffer the effects.
+		if = {
+			limit = {
+				scope:my_foe = { is_alive = yes }
+			}
+			hidden_effect = { d20_move_hail_mary_effect = yes }
+		}
+		stress_and_fulfillment_impact = {
+			impatient = miniscule_stress_impact_loss
+			brave = minor_stress_impact_loss
+			patient = miniscule_stress_impact_gain
+			craven = minor_stress_impact_gain
+		}
+		ai_chance = {
+			base = 0
+			modifier = {
+				add = local_var:d20_ai_hail_mary
+				always = yes
+			}
+			sce_preferred_aggressive_personality_scripted_modifier = yes
+		}
+	}
+
+	# Put the Boot In
+	option = {
+		name = d20_single_combat.move.put_the_boot_in
+		flavor = single_combat.0001.put_the_boot_in
+		trigger = {
+			custom_tooltip = {
+				text = d20_single_combat.tt.not_enough_points
+				var:d20_points >= d20_put_the_boot_in_cost
+			}
+		}
+		show_as_unavailable = { always = yes }
+		custom_tooltip = single_combat.0001.tt.put_the_boot_in
+		show_as_tooltip = { d20_move_put_the_boot_in_effect = yes }
+		# Only apply the move if scope:my_foe is still around to suffer the effects.
+		if = {
+			limit = {
+				scope:my_foe = { is_alive = yes }
+			}
+			hidden_effect = { d20_move_put_the_boot_in_effect = yes }
+		}
+		stress_and_fulfillment_impact = {
+			impatient = miniscule_stress_impact_loss
+			brave = minor_stress_impact_loss
+			patient = miniscule_stress_impact_gain
+			craven = minor_stress_impact_gain
+		}
+		ai_chance = {
+			base = 0
+			modifier = {
+				add = local_var:d20_ai_put_the_boot_in
+				always = yes
+			}
+			sce_preferred_aggressive_personality_scripted_modifier = yes
+		}
+	}
+
+	# Attempt Disarm
+	option = {
+		name = d20_single_combat.move.attempt_disarm
+		flavor = single_combat.0001.attempt_disarm
+		trigger = {
+			OR = {
+				AND = {
+					this = scope:sc_attacker
+					scope:sc_defender = {
+						NOT = { has_trait = lifestyle_blademaster }
+					}
+				}
+				AND = {
+					this = scope:sc_defender
+					scope:sc_attacker = {
+						NOT = { has_trait = lifestyle_blademaster }
+					}
+				}
+			}
+			custom_tooltip = {
+				text = d20_single_combat.tt.not_enough_points
+				var:d20_points >= d20_attempt_disarm_cost
+			}
+		}
+		show_as_unavailable = {
+			OR = {
+				AND = {
+					this = scope:sc_attacker
+					scope:sc_defender = {
+						NOT = { has_trait = lifestyle_blademaster }
+					}
+				}
+				AND = {
+					this = scope:sc_defender
+					scope:sc_attacker = {
+						NOT = { has_trait = lifestyle_blademaster }
+					}
+				}
+			}
+		}
+		custom_tooltip = single_combat.0001.tt.attempt_disarm
+		show_as_tooltip = { d20_move_attempt_disarm_effect = yes }
+		# Only apply the move if scope:my_foe is still around to suffer the effects.
+		if = {
+			limit = {
+				scope:my_foe = { is_alive = yes }
+			}
+			hidden_effect = { d20_move_attempt_disarm_effect = yes }
+		}
+		stress_and_fulfillment_impact = {
+			patient = miniscule_stress_impact_loss
+			calm = miniscule_stress_impact_loss
+			impatient = miniscule_stress_impact_gain
+			wrathful = miniscule_stress_impact_gain
+		}
+		ai_chance = {
+			base = 0
+			modifier = {
+				add = local_var:d20_ai_attempt_disarm
+				always = yes
+			}
+			sce_preferred_timid_personality_scripted_modifier = yes
+		}
+	}
+
+	# Moves from other mods.
+	option = {
+		name = d20_single_combat.move.extra
+		trigger = { has_variable = d20_has_extra_moves }
+		custom_tooltip = d20_single_combat.tt.extra
+		hidden_effect = {
+			set_variable = {
+				name = d20_choosing_extra_move
+				value = yes
+			}
+		}
+		ai_chance = { base = 100 }
+	}
+
+	after = {
+		# The other mod's event carries on with the fight by triggering single_combat.7002.
+		if = {
+			limit = { has_variable = d20_choosing_extra_move }
+			remove_variable = d20_choosing_extra_move
+			trigger_event = { on_action = d20_on_extra_moves }
+		}
+		else = { d20_move_chosen_effect = yes }
+	}
+}
+
+#	For other mods: this fighter has picked an extra move, so carry on.
+single_combat.7002 = {
+	hidden = yes
+
+	immediate = { d20_move_chosen_effect = yes }
+}
+
+#	Both have picked. The end of the round runs in small steps, so that what other mods change in one step counts in the next.
+single_combat.0021 = {
+	id_override_priority = 20
+	hidden = yes
+
+	immediate = {
+		scope:sc_attacker = {
+			d20_convert_scores_effect = { SIDE = sc_attacker }
+			set_variable = {
+				name = d20_damage_taken
+				value = 0
+			}
+		}
+		scope:sc_defender = {
+			d20_convert_scores_effect = { SIDE = sc_defender }
+			set_variable = {
+				name = d20_damage_taken
+				value = 0
+			}
+		}
+		d20_fire_hook_effect = { HOOK = d20_on_before_roll }
+		d20_next_step_effect = {
+			WHO = sc_attacker
+			EVENT = single_combat.7011
+		}
+	}
+}
+
+#	Both roll at once.
+single_combat.7011 = {
+	hidden = yes
+
+	immediate = {
+		scope:sc_defender = {
+			d20_attack_effect = {
+				ME = scope:sc_defender
+				FOE = scope:sc_attacker
+			}
+		}
+		scope:sc_attacker = {
+			d20_attack_effect = {
+				ME = scope:sc_attacker
+				FOE = scope:sc_defender
+			}
+		}
+		d20_fire_hook_effect = { HOOK = d20_on_damage }
+		d20_next_step_effect = {
+			WHO = sc_attacker
+			EVENT = single_combat.7012
+		}
+	}
+}
+
+#	Take the damage.
+single_combat.7012 = {
+	hidden = yes
+
+	immediate = {
+		scope:sc_defender = {
+			d20_take_damage_effect = {
+				SIDE = sc_defender
+				FOE = scope:sc_attacker
+			}
+			d20_reset_round_effect = yes
+		}
+		scope:sc_attacker = {
+			d20_take_damage_effect = {
+				SIDE = sc_attacker
+				FOE = scope:sc_defender
+			}
+			d20_reset_round_effect = yes
+		}
+		d20_fire_hook_effect = { HOOK = d20_on_round_end }
+		d20_next_step_effect = {
+			WHO = sc_attacker
+			EVENT = single_combat.7013
+		}
+	}
+}
+
+#	Is it over?
+single_combat.7013 = {
+	hidden = yes
+
+	immediate = {
+		d20_protect_fixed_winner_effect = { SIDE = sc_attacker }
+		d20_protect_fixed_winner_effect = { SIDE = sc_defender }
+		d20_find_victor_effect = yes
+		if = {
+			limit = { scope:sc_finished ?= yes }
+			d20_fire_hook_effect = { HOOK = d20_on_fight_end }
+			d20_next_step_effect = {
+				WHO = sc_attacker
+				EVENT = single_combat.7014
+			}
+		}
+		# If not, everyone gets their action points and we go again.
+		else = {
+			scope:sc_attacker = {
+				set_variable = {
+					name = d20_points
+					value = {
+						value = var:d20_points
+						add = d20_points_per_round
+						max = d20_points_cap
+					}
+				}
+			}
+			scope:sc_defender = {
+				set_variable = {
+					name = d20_points
+					value = {
+						value = var:d20_points
+						add = d20_points_per_round
+						max = d20_points_cap
+					}
+				}
+				change_variable = {
+					name = current_round
+					add = 1
+				}
+				trigger_event = single_combat.7001
+			}
+		}
+	}
+}
+
+#	Results, wounds, glory and the follow-up event.
+single_combat.7014 = {
+	hidden = yes
+
+	immediate = { finalise_combat_results_effect = yes }
+}

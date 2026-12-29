@@ -1,0 +1,38 @@
+﻿##################################################
+# D20 SINGLE COMBAT: hooks for other mods
+#
+# Each of these runs once for each fighter (the fighter is root; their opponent is var:d20_foe).
+# scope:sc_attacker, scope:sc_defender, scope:fixed and scope:fatality are there too.
+#
+# To add to one, put this in a file of your own; don't edit this file:
+#	d20_on_before_roll = { on_actions = { my_mod_d20_on_before_roll } }
+#	my_mod_d20_on_before_roll = {
+#		trigger = { has_trait = my_trait }
+#		effect = { change_variable = { name = d20_hit_bonus add = 1 } }
+#	}
+#
+# Variables on each fighter. Always ADD to these, so that several mods can work together:
+#	One round:			d20_hit_bonus, d20_ac_bonus, d20_dice, d20_die_size, d20_damage_taken (HP lost)
+#	The whole fight:	d20_hp, d20_max_hp, d20_points
+# To stop the loser of a fight from being wounded or killed by it, set d20_skip_wounds = yes on them.
+##################################################
+
+# Before round 1. Starting HP and action points are already set.
+d20_on_setup = {}
+
+# Both have picked their moves, and nobody has rolled yet.
+d20_on_before_roll = {}
+
+# Both have rolled. d20_damage_taken can still be changed before it comes off their HP.
+d20_on_damage = {}
+
+# Damage is done, and nobody has been declared the winner yet. Hit and armour bonuses added here count next round.
+d20_on_round_end = {}
+
+# scope:sc_victor and scope:sc_loser are known, but wounds and results haven't been handed out.
+d20_on_fight_end = {}
+
+# Your own list of moves. Set d20_has_extra_moves = yes on a fighter in d20_on_setup, and a "More moves..." button joins their list.
+# Picking it runs this for that fighter only: trigger an event with your moves, and end it with trigger_event = single_combat.7002
+# or the fight will stop there. Your moves can add to d20_move_hit, d20_move_ac, d20_dice, d20_die_size and take from d20_points.
+d20_on_extra_moves = {}

@@ -1,0 +1,684 @@
+﻿##################################################
+# D20 SINGLE COMBAT: every number you may want to change is in this file.
+# Move names here are the game's own script names; the name shown in game is in the comment beside each move.
+##################################################
+
+############################
+# THE FIGHT
+############################
+
+d20_round_limit = 5				# After this many rounds, whoever has the larger share of their HP left wins.
+d20_starting_points = 2			# Action points in round 1.
+d20_points_per_round = 2		# Action points gained at the start of each later round.
+d20_points_cap = 6				# The most action points a fighter can hold.
+d20_elite_points_cap = 2		# The most extra starting points a fighter can get from traits.
+d20_edge_limit = 3				# Lasting bonuses and penalties from moves stop at this much, up or down.
+d20_strong_margin = 10			# Beat armour class by this much (or roll a 20) for double damage dice.
+d20_devastating_margin = 20		# Beat armour class by this much for triple damage dice.
+d20_fumble_damage = 2			# HP lost by a fighter who rolls a 1.
+d20_base_armour_class = 12
+d20_base_hp = 10
+d20_min_hp = 4
+d20_crocodile_chance = 1		# Percent chance, per fighter and fight, that the crocodile move is there (where the game allows it).
+
+# The prowess modifier, used for both hitting and armour class. No upper limit.
+## +1 per 3 prowess up to 15, then +1 per 5 up to 40, then +1 per 10.
+d20_prowess_modifier_value = {
+	value = {
+		value = var:d20_start_prowess
+		max = 15
+		divide = 3
+		floor = yes
+	}
+	add = {
+		value = {
+			value = var:d20_start_prowess
+			subtract = 15
+			min = 0
+			max = 25
+		}
+		divide = 5
+		floor = yes
+	}
+	add = {
+		value = {
+			value = var:d20_start_prowess
+			subtract = 40
+			min = 0
+		}
+		divide = 10
+		floor = yes
+	}
+}
+
+# Starting HP.
+d20_starting_hp_value = {
+	value = d20_base_hp
+	if = {
+		limit = { has_trait = physique_good_3 }	# Herculean
+		add = 4
+	}
+	if = {
+		limit = { has_trait = giant }
+		add = 4
+	}
+	if = {
+		limit = { has_trait = strong }
+		add = 3
+	}
+	if = {
+		limit = { has_trait = physique_good_2 }	# Robust
+		add = 2
+	}
+	if = {
+		limit = { has_trait = berserker }
+		add = 2
+	}
+	if = {
+		limit = { has_trait = physique_good_1 }	# Hale
+		add = 1
+	}
+	if = {
+		limit = { has_trait = athletic }
+		add = 1
+	}
+	if = {
+		limit = { has_trait = brave }
+		add = 1
+	}
+	if = {
+		limit = { has_trait = whole_of_body }
+		add = 1
+	}
+	if = {
+		limit = { has_trait = shieldmaiden }
+		add = 1
+	}
+	if = {
+		limit = { has_trait = physique_bad_1 }	# Delicate
+		add = -1
+	}
+	if = {
+		limit = { has_trait = physique_bad_2 }	# Frail
+		add = -2
+	}
+	if = {
+		limit = { has_trait = physique_bad_3 }	# Feeble
+		add = -3
+	}
+	if = {
+		limit = { has_trait = weak }
+		add = -2
+	}
+	if = {
+		limit = { has_trait = ill }
+		add = -2
+	}
+	if = {
+		limit = { has_trait = infirm }
+		add = -2
+	}
+	if = {
+		limit = { has_trait = wounded_1 }	# Wounded
+		add = -1
+	}
+	if = {
+		limit = { has_trait = wounded_2 }	# Severely Injured
+		add = -3
+	}
+	if = {
+		limit = { has_trait = wounded_3 }	# Brutally Mauled
+		add = -5
+	}
+	min = d20_min_hp
+}
+
+# Extra starting action points for elite fighters.
+d20_elite_points_value = {
+	value = 0
+	if = {
+		limit = { has_trait = berserker }
+		add = 2
+	}
+	if = {
+		limit = { has_trait = lifestyle_blademaster }
+		add = 1
+		# The second and third levels of Blademaster.
+		if = {
+			limit = {
+				has_trait_xp = {
+					trait = lifestyle_blademaster
+					value >= 50
+				}
+			}
+			add = 1
+		}
+	}
+	if = {
+		limit = { has_trait = varangian }
+		add = 1
+	}
+	if = {
+		limit = { has_trait = viking }
+		add = 1
+	}
+	if = {
+		limit = { has_trait = shieldmaiden }
+		add = 1
+	}
+	max = d20_elite_points_cap
+}
+
+# Armour class from worn armour: quality first...
+d20_armour_value = {
+	value = 0
+	if = {
+		limit = {
+			any_equipped_character_artifact = {
+				artifact_slot_type = armor
+				rarity = illustrious
+			}
+		}
+		add = 4
+	}
+	else_if = {
+		limit = {
+			any_equipped_character_artifact = {
+				artifact_slot_type = armor
+				rarity = famed
+			}
+		}
+		add = 3
+	}
+	else_if = {
+		limit = {
+			any_equipped_character_artifact = {
+				artifact_slot_type = armor
+				rarity = masterwork
+			}
+		}
+		add = 2
+	}
+	else_if = {
+		limit = {
+			any_equipped_character_artifact = {
+				artifact_slot_type = armor
+				rarity = common
+			}
+		}
+		add = 1
+	}
+	# ...then +1 for every 2 points of Injury Resistance, rounded up.
+	if = {
+		limit = {
+			modifier_value = {
+				type = negate_prowess_penalty_add
+				value > 0
+			}
+		}
+		add = 1
+	}
+	if = {
+		limit = {
+			modifier_value = {
+				type = negate_prowess_penalty_add
+				value > 2
+			}
+		}
+		add = 1
+	}
+	if = {
+		limit = {
+			modifier_value = {
+				type = negate_prowess_penalty_add
+				value > 4
+			}
+		}
+		add = 1
+	}
+	if = {
+		limit = {
+			modifier_value = {
+				type = negate_prowess_penalty_add
+				value > 6
+			}
+		}
+		add = 1
+	}
+	if = {
+		limit = {
+			modifier_value = {
+				type = negate_prowess_penalty_add
+				value > 8
+			}
+		}
+		add = 1
+	}
+	if = {
+		limit = {
+			modifier_value = {
+				type = negate_prowess_penalty_add
+				value > 10
+			}
+		}
+		add = 1
+	}
+	if = {
+		limit = {
+			modifier_value = {
+				type = negate_prowess_penalty_add
+				value > 12
+			}
+		}
+		add = 1
+	}
+	if = {
+		limit = {
+			modifier_value = {
+				type = negate_prowess_penalty_add
+				value > 14
+			}
+		}
+		add = 1
+	}
+	if = {
+		limit = {
+			modifier_value = {
+				type = negate_prowess_penalty_add
+				value > 16
+			}
+		}
+		add = 1
+	}
+	if = {
+		limit = {
+			modifier_value = {
+				type = negate_prowess_penalty_add
+				value > 18
+			}
+		}
+		add = 1
+	}
+}
+
+############################
+# THE MOVES
+############################
+# _cost: action points (0 to d20_points_cap)
+# _hit: added to the attack roll
+# _ac: added to the fighter's own armour class for that round (minus = the move leaves them open)
+# _dice and _die: damage, so _dice = 2 and _die = 6 means 2d6
+# _edge: change to the fighter's own hit rolls and armour class for the rest of the fight
+# _foe_edge: taken from the opponent's hit rolls and armour class for the rest of the fight
+# _foe_ac: taken from the opponent's armour class for that round
+
+## Standard moves
+
+# Strict Guard
+d20_strict_guard_cost = 0
+d20_strict_guard_hit = 1
+d20_strict_guard_ac = 0
+d20_strict_guard_dice = 1
+d20_strict_guard_die = 4
+
+# Guard
+d20_guard_cost = 0
+d20_guard_hit = 1
+d20_guard_ac = -1
+d20_guard_dice = 1
+d20_guard_die = 4
+
+# Wait & Hope
+d20_wait_and_hope_cost = 0
+d20_wait_and_hope_hit = 1
+d20_wait_and_hope_ac = -2
+d20_wait_and_hope_dice = 1
+d20_wait_and_hope_die = 4
+
+# Confident Attack
+d20_confident_attack_cost = 1
+d20_confident_attack_hit = 2
+d20_confident_attack_ac = -1
+d20_confident_attack_dice = 1
+d20_confident_attack_die = 6
+
+# Probing Attack
+d20_probing_attack_cost = 1
+d20_probing_attack_hit = 2
+d20_probing_attack_ac = -2
+d20_probing_attack_dice = 1
+d20_probing_attack_die = 6
+
+# Surprise Attack
+d20_surprise_attack_cost = 1
+d20_surprise_attack_hit = 2	# Only used by the AI to judge the move; the real bonus is random, as below.
+d20_surprise_attack_ac = -2
+d20_surprise_attack_dice = 1
+d20_surprise_attack_die = 6
+d20_surprise_attack_hit_low = 1
+d20_surprise_attack_hit_high = 3
+d20_surprise_attack_hit_trusting = 4	# Against a trusting opponent.
+
+# Tire Opponent
+d20_tire_opponent_cost = 1
+d20_tire_opponent_hit = 1
+d20_tire_opponent_ac = 2
+d20_tire_opponent_dice = 1
+d20_tire_opponent_die = 4
+
+# Unsure Attack
+d20_unsure_attack_cost = 1
+d20_unsure_attack_hit = 2
+d20_unsure_attack_ac = -3
+d20_unsure_attack_dice = 1
+d20_unsure_attack_die = 8
+
+# Taunt
+d20_taunt_cost = 1
+d20_taunt_hit = 0
+d20_taunt_ac = -2
+d20_taunt_dice = 1
+d20_taunt_die = 8
+
+# Expert Onslaught
+d20_expert_onslaught_cost = 2
+d20_expert_onslaught_hit = 3
+d20_expert_onslaught_ac = -2
+d20_expert_onslaught_dice = 1
+d20_expert_onslaught_die = 8
+
+# Onslaught
+d20_onslaught_cost = 2
+d20_onslaught_hit = 3
+d20_onslaught_ac = -3
+d20_onslaught_dice = 1
+d20_onslaught_die = 8
+
+# Enthusiastic Onslaught
+d20_enthusiastic_onslaught_cost = 2
+d20_enthusiastic_onslaught_hit = 3
+d20_enthusiastic_onslaught_ac = -4
+d20_enthusiastic_onslaught_dice = 1
+d20_enthusiastic_onslaught_die = 8
+
+# Clouded Vision
+d20_pocket_sand_cost = 2
+d20_pocket_sand_hit = 0
+d20_pocket_sand_ac = -1
+d20_pocket_sand_dice = 1
+d20_pocket_sand_die = 4
+d20_pocket_sand_foe_edge = 2
+
+# Headbutt
+d20_nut_em_cost = 2
+d20_nut_em_hit = 2
+d20_nut_em_ac = -3
+d20_nut_em_dice = 1
+d20_nut_em_die = 6
+d20_nut_em_edge = -2
+d20_nut_em_foe_edge = 2
+
+# Lightning Assault
+d20_lightning_assault_cost = 3
+d20_lightning_assault_hit = 4
+d20_lightning_assault_ac = -3
+d20_lightning_assault_dice = 1
+d20_lightning_assault_die = 10
+
+# Hail Mary
+d20_hail_mary_cost = 3
+d20_hail_mary_hit = 4
+d20_hail_mary_ac = -3
+d20_hail_mary_dice = 1
+d20_hail_mary_die = 10
+
+# Put the Boot In
+d20_put_the_boot_in_cost = 3
+d20_put_the_boot_in_hit = 4
+d20_put_the_boot_in_ac = -4
+d20_put_the_boot_in_dice = 1
+d20_put_the_boot_in_die = 10
+
+# Attempt Disarm
+d20_attempt_disarm_cost = 3
+d20_attempt_disarm_hit = 1
+d20_attempt_disarm_ac = -2
+d20_attempt_disarm_dice = 1
+d20_attempt_disarm_die = 4
+d20_attempt_disarm_foe_edge = 3
+
+
+## Special moves
+
+# Hard Grit
+d20_hard_grit_cost = 4
+d20_hard_grit_hit = 3
+d20_hard_grit_ac = 0
+d20_hard_grit_dice = 1
+d20_hard_grit_die = 8
+d20_hard_grit_edge = 2
+
+# Master of Terrain (desert)
+d20_desert_warrior_cost = 3
+d20_desert_warrior_hit = 3
+d20_desert_warrior_ac = -1
+d20_desert_warrior_dice = 1
+d20_desert_warrior_die = 8
+d20_desert_warrior_edge = 1
+
+# Master of Terrain (jungle)
+d20_jungle_stalker_cost = 3
+d20_jungle_stalker_hit = 3
+d20_jungle_stalker_ac = -1
+d20_jungle_stalker_dice = 1
+d20_jungle_stalker_die = 8
+d20_jungle_stalker_edge = 1
+
+# Master of Terrain (open terrain)
+d20_open_terrain_expert_cost = 3
+d20_open_terrain_expert_hit = 3
+d20_open_terrain_expert_ac = -1
+d20_open_terrain_expert_dice = 1
+d20_open_terrain_expert_die = 8
+d20_open_terrain_expert_edge = 1
+
+# Master of Terrain (rough terrain)
+d20_rough_terrain_expert_cost = 3
+d20_rough_terrain_expert_hit = 3
+d20_rough_terrain_expert_ac = -1
+d20_rough_terrain_expert_dice = 1
+d20_rough_terrain_expert_die = 8
+d20_rough_terrain_expert_edge = 1
+
+# Master of Terrain (forest)
+d20_forest_fighter_cost = 3
+d20_forest_fighter_hit = 3
+d20_forest_fighter_ac = -1
+d20_forest_fighter_dice = 1
+d20_forest_fighter_die = 8
+d20_forest_fighter_edge = 1
+
+# Berserkergang
+d20_raaargh_cost = 4
+d20_raaargh_hit = 4
+d20_raaargh_ac = -2
+d20_raaargh_dice = 2
+d20_raaargh_die = 6
+
+# Fueled by Pain
+d20_hurt_me_better_cost = 3
+d20_hurt_me_better_hit = 2
+d20_hurt_me_better_ac = -2
+d20_hurt_me_better_dice = 1
+d20_hurt_me_better_die = 10
+d20_hurt_me_better_edge = 1
+d20_hurt_me_better_edge_wounded_1 = 1	# These three replace _edge the first time a wounded fighter uses the move.
+d20_hurt_me_better_edge_wounded_2 = 2
+d20_hurt_me_better_edge_wounded_3 = 3
+
+# Blade Dance
+d20_blade_dance_cost = 2
+d20_blade_dance_hit = 3
+d20_blade_dance_ac = -1
+d20_blade_dance_dice = 1
+d20_blade_dance_die = 8
+
+# Legendary Technique
+d20_technique_from_legend_cost = 2
+d20_technique_from_legend_hit = 3
+d20_technique_from_legend_ac = -1
+d20_technique_from_legend_dice = 1
+d20_technique_from_legend_die = 8
+
+# Stoic Veteran
+d20_stoic_veteran_cost = 2
+d20_stoic_veteran_hit = 2
+d20_stoic_veteran_ac = 0
+d20_stoic_veteran_dice = 1
+d20_stoic_veteran_die = 8
+
+# Silvered Vision
+d20_pocket_silver_cost = 2
+d20_pocket_silver_hit = 2
+d20_pocket_silver_ac = 0
+d20_pocket_silver_dice = 1
+d20_pocket_silver_die = 8
+
+# In Command
+d20_martial_voice_cost = 2
+d20_martial_voice_hit = 0
+d20_martial_voice_ac = -1
+d20_martial_voice_dice = 1
+d20_martial_voice_die = 4
+d20_martial_voice_foe_edge = 2
+d20_martial_voice_foe_edge_arrogant = 1	# Against an arrogant opponent.
+
+# Butchery
+d20_butchery_cost = 3
+d20_butchery_hit = 3
+d20_butchery_ac = -2
+d20_butchery_dice = 1
+d20_butchery_die = 12
+
+# Like a Viper
+d20_like_a_viper_cost = 3
+d20_like_a_viper_hit = 3
+d20_like_a_viper_ac = -2
+d20_like_a_viper_dice = 1
+d20_like_a_viper_die = 10
+d20_like_a_viper_foe_ac = 2
+
+# Mocking Boast
+d20_mocking_boast_cost = 1
+d20_mocking_boast_hit = 0
+d20_mocking_boast_ac = 0
+d20_mocking_boast_dice = 1
+d20_mocking_boast_die = 4
+d20_mocking_boast_foe_edge = 1
+
+# Something to Hide
+d20_something_to_hide_cost = 3
+d20_something_to_hide_hit = 0
+d20_something_to_hide_ac = 0
+d20_something_to_hide_dice = 1
+d20_something_to_hide_die = 4
+d20_something_to_hide_foe_edge = 2
+d20_something_to_hide_foe_edge_strong = 3	# With a strong hook.
+
+# Feint & Stab
+d20_feint_and_stab_cost = 2
+d20_feint_and_stab_hit = 3
+d20_feint_and_stab_ac = -2
+d20_feint_and_stab_dice = 1
+d20_feint_and_stab_die = 8
+
+# Divine Wrath
+d20_wrath_of_highgod_cost = 1
+d20_wrath_of_highgod_hit = 1
+d20_wrath_of_highgod_ac = 0
+d20_wrath_of_highgod_dice = 1
+d20_wrath_of_highgod_die = 8
+
+# An Unexpected Ally
+d20_is_that_a_crocodile_cost = 0
+d20_is_that_a_crocodile_ac = 0
+# Always hits, and takes the opponent straight to 0 HP.
+
+# Disheartening Speech
+d20_reason_you_suck_speech_cost = 0
+d20_reason_you_suck_speech_hit = 0
+d20_reason_you_suck_speech_ac = -2
+d20_reason_you_suck_speech_dice = 1
+d20_reason_you_suck_speech_die = 4
+
+# Unstable Foundations
+d20_special_fallback_cost = 0
+d20_special_fallback_hit = 1
+d20_special_fallback_ac = -1
+d20_special_fallback_dice = 1
+d20_special_fallback_die = 4
+
+############################
+# HOW THE AI PICKS MOVES
+############################
+# Each move is worth: expected damage, plus d20_ai_ac_weight for each point of armour class, plus d20_ai_edge_weight for
+# each lasting point gained on the opponent, minus d20_ai_cost_weight for each action point it costs.
+# Personality then nudges the result, exactly as in the base game.
+d20_ai_ac_weight = 0.175
+d20_ai_edge_weight = 0.65
+d20_ai_cost_weight = 0.3
+d20_ai_crocodile_weight = 1000
+
+############################
+# WORKED OUT DURING THE FIGHT (nothing to change below)
+############################
+
+# Lasting bonus or penalty: what moves have added, plus 1 for every 2 prowess gained or lost since the fight began.
+d20_edge_value = {
+	value = var:d20_edge
+	if = {
+		limit = { prowess > var:d20_start_prowess }
+		add = {
+			value = prowess
+			subtract = var:d20_start_prowess
+			divide = 2
+			floor = yes
+		}
+	}
+	else_if = {
+		limit = { prowess < var:d20_start_prowess }
+		subtract = {
+			value = var:d20_start_prowess
+			subtract = prowess
+			divide = 2
+			floor = yes
+		}
+	}
+	max = d20_edge_limit
+	min = {
+		value = 0
+		subtract = d20_edge_limit
+	}
+}
+
+d20_to_hit_value = {
+	value = d20_prowess_modifier_value
+	add = d20_edge_value
+	add = var:d20_move_hit
+	add = var:d20_hit_bonus
+}
+
+d20_armour_class_value = {
+	value = d20_base_armour_class
+	add = d20_prowess_modifier_value
+	add = var:d20_armour
+	add = d20_edge_value
+	add = var:d20_move_ac
+	add = var:d20_ac_bonus
+}
+
+# HP as shown to the player.
+d20_hp_shown_value = {
+	value = var:d20_hp
+	min = 0
+}
